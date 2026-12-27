@@ -1,0 +1,9 @@
+{
+  "name": "@pulse/e2e",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test --test-concurrency=1 slice.test.mjs" },
+  "dependencies": { "@pulse/fixture-site": "0.1.0" },
+  "devDependencies": { "playwright": "^1.49.1" }
+}

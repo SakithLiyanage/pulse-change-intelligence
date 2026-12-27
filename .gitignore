@@ -1,0 +1,9 @@
+node_modules/
+dist/
+coverage/
+.env
+*.log
+.pulse-data/
+apps/extension/build/
+test-results/
+playwright-report/

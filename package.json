@@ -1,0 +1,23 @@
+{
+  "name": "pulse",
+  "version": "0.1.0",
+  "private": true,
+  "description": "PULSE \u00e2\u20ac\u201d Internet change intelligence. Know what changed. Understand why it matters.",
+  "workspaces": [
+    "packages/*",
+    "apps/*",
+    "tools/*"
+  ],
+  "scripts": {
+    "build": "npm run build -w @pulse/change-engine && npm run build -w @pulse/shared && npm run build -w @pulse/api && npm run build -w @pulse/web && npm run build -w @pulse/extension",
+    "dev": "npm run build -w @pulse/change-engine && npm run build -w @pulse/shared && npm run dev -w @pulse/api",
+    "dev:web": "npm run dev -w @pulse/web",
+    "dev:fixture": "npm run start -w @pulse/fixture-site",
+    "test": "npm run test -w @pulse/change-engine && npm run test -w @pulse/api && npm run test -w @pulse/extension",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test:e2e": "npm run build && npm run test -w @pulse/e2e"
+  },
+  "engines": {
+    "node": ">=20.11.0"
+  }
+}

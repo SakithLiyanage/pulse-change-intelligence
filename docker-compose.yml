@@ -1,0 +1,39 @@
+# Usage: POSTGRES_PASSWORD=… WEB_ORIGIN=https://pulse.example.com docker compose up -d --build
+# Put a TLS reverse proxy in front of port 4000. The database and worker publish no ports.
+x-pulse: &pulse
+  build: .
+  image: pulse:local
+  restart: unless-stopped
+  init: true
+  volumes: [blobs:/data]
+  environment: &env
+    DATABASE_URL: postgres://pulse:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/pulse
+    WEB_ORIGIN: ${WEB_ORIGIN:?set WEB_ORIGIN}
+    TRUST_PROXY: ${TRUST_PROXY:-loopback,uniquelocal}
+    EMAIL_TRANSPORT: ${EMAIL_TRANSPORT:-none}
+    SMTP_URL: ${SMTP_URL:-}
+    BROWSER_RENDERING: ${BROWSER_RENDERING:-false}
+    BROWSER_SANDBOX: ${BROWSER_SANDBOX:-true}
+    EMAIL_FROM: ${EMAIL_FROM:-PULSE <alerts@pulse.invalid>}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment: { POSTGRES_USER: pulse, POSTGRES_DB: pulse, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}" }
+    volumes: [pg:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U pulse"], interval: 5s, retries: 20 }
+
+  api:
+    <<: *pulse
+    environment: { <<: *env, PULSE_ROLE: api }
+    ports: ["127.0.0.1:4000:4000"]
+    depends_on: { postgres: { condition: service_healthy } }
+    healthcheck: { test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4000/api/v1/health"], interval: 10s, retries: 10 }
+
+  worker:
+    <<: *pulse
+    environment: { <<: *env, PULSE_ROLE: worker }
+    depends_on: { api: { condition: service_healthy } }
+
+volumes: { pg: {}, blobs: {} }

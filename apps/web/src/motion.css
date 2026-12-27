@@ -1,0 +1,261 @@
+/* Depth and motion, layered on styles.css. Entrances use fill-mode "backwards", so no transform lingers afterwards. */
+:root {
+  --ease: cubic-bezier(.2, .8, .2, 1); --spring: cubic-bezier(.3, 1.35, .5, 1);
+  --glow: #7b6af014; --edge: #ffffff0d; --lift: 0 1px 2px #0006, 0 10px 28px -14px #000c;
+  --glass: #0a0d13c7; --primary-top: #7a69ee; --primary-shadow: 0 1px 0 #ffffff2e inset, 0 6px 18px -8px #6654dccc;
+}
+[data-theme=light] {
+  --glow: #6a58e60f; --edge: #ffffff; --lift: 0 1px 2px #1a20330f, 0 12px 28px -18px #1a203340;
+  --glass: #f5f6f9cc; --primary-top: #6a59e0; --primary-shadow: 0 1px 0 #ffffff33 inset, 0 6px 16px -8px #5a49d099;
+}
+
+@keyframes up { from { opacity: 0; transform: translateY(12px); } }
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes pop { from { opacity: 0; transform: translateY(8px) scale(.97); } }
+@keyframes sheet { from { transform: translateY(100%); } }
+@keyframes grow-y { from { transform: scaleY(0); } }
+@keyframes grow-x { from { transform: scaleX(0); } }
+@keyframes wipe { from { clip-path: inset(-12px 100% -12px 0); } to { clip-path: inset(-12px); } }
+@keyframes ping { from { box-shadow: 0 0 0 0 currentColor; } to { box-shadow: 0 0 0 5px transparent; } }
+@keyframes shimmer { from { background-position: 130% 0; } to { background-position: -60% 0; } }
+@keyframes strike { from { text-decoration-color: transparent; color: var(--ink); } }
+@keyframes mark { from { background-color: color-mix(in srgb, var(--good) 50%, transparent); } }
+@keyframes spin { to { transform: rotate(1turn); } }
+
+/* ---------------------------------------------------------------- surfaces */
+body { background: radial-gradient(900px 420px at 72% -120px, var(--glow), transparent) no-repeat, var(--bg); }
+.card, .changes, .monitors, .figures { box-shadow: 0 1px 0 var(--edge) inset, var(--lift); }
+.topbar { background: var(--glass); backdrop-filter: blur(14px) saturate(1.4); }
+.tabbar { background: color-mix(in srgb, var(--surface) 82%, transparent); backdrop-filter: blur(16px) saturate(1.4); }
+.btn { transition: background .16s, border-color .16s, color .16s, box-shadow .16s, transform .16s var(--ease); }
+.btn:active:not(:disabled), .tabbar > *:active, .choice:active { transform: scale(.97); }
+.btn.primary { background: linear-gradient(var(--primary-top), var(--accent-solid)); box-shadow: var(--primary-shadow); }
+.btn.primary:hover:not(:disabled) { background: linear-gradient(var(--primary-top), var(--accent-hover)); box-shadow: var(--primary-shadow), 0 0 0 4px var(--accent-soft); }
+.btn .icon { transition: transform .3s var(--ease); }
+.btn.lg:hover .icon { transform: translateX(3px); }
+.btn:has(path[d^="M20 11a8"]):hover .icon { transform: rotate(180deg); }
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+.demo textarea:focus-visible, .palette input:focus-visible { box-shadow: none; }
+input, select, textarea { transition: border-color .16s, box-shadow .16s; }
+.choice { transition: border-color .16s, background .16s, transform .16s var(--ease); }
+.choice .icon { transition: color .16s, transform .3s var(--spring); }
+.choice.on .icon, .choice:has(input:checked) .icon { transform: scale(1.14); }
+
+/* ------------------------------------------------ indicators that travel */
+.side nav { position: relative; }
+.side nav::before { content: ""; position: absolute; inset: 0 0 auto; height: var(--h, 0); transform: translateY(var(--y, 0)); opacity: var(--on, 0); border-radius: 9px; background: var(--accent-soft); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent) inset; transition: transform .38s var(--ease), opacity .2s; }
+.side .navlink { position: relative; transition: color .16s; }
+.side .navlink.active, .side .navlink:hover { background: none; }
+.navlink .icon { transition: transform .3s var(--spring), color .16s; }
+.navlink:hover .icon { transform: scale(1.12); }
+.seg { position: relative; }
+.seg::before { content: ""; position: absolute; left: 0; top: 0; width: var(--w, 0); height: var(--h, 0); transform: translate(var(--x, 0), var(--y, 0)); opacity: var(--on, 0); border-radius: 7px; background: var(--raised); box-shadow: 0 0 0 1px var(--line), 0 2px 6px #0003; transition: transform .32s var(--ease), width .32s var(--ease); }
+.seg button { position: relative; transition: color .16s; }
+.seg button[aria-pressed=true] { background: none; box-shadow: none; }
+.count { animation: pop .3s var(--spring) backwards; }
+
+/* --------------------------------------------------------------- entrances */
+.page > :not(dialog), .cols > .stack > * { animation: up .45s var(--ease) backwards; }
+.page > :nth-child(2) { animation-delay: .05s; } .page > :nth-child(3) { animation-delay: .1s; } .page > :nth-child(n+4) { animation-delay: .15s; }
+.cols > .stack > :nth-child(2) { animation-delay: .07s; } .cols > .stack > :nth-child(n+3) { animation-delay: .14s; } .cols > .stack:nth-child(2) > * { animation-delay: .12s; }
+.changes > *, .monitors > *, .timeline > li { animation: fade-in .4s ease-out backwards; }
+:is(.changes, .monitors, .timeline) > :nth-child(2) { animation-delay: .05s; } :is(.changes, .monitors, .timeline) > :nth-child(3) { animation-delay: .1s; }
+:is(.changes, .monitors, .timeline) > :nth-child(4) { animation-delay: .15s; } :is(.changes, .monitors, .timeline) > :nth-child(5) { animation-delay: .2s; } :is(.changes, .monitors, .timeline) > :nth-child(n+6) { animation-delay: .25s; }
+.skeletons i { animation: shimmer 1.5s linear infinite; background: linear-gradient(100deg, var(--surface) 35%, var(--raised) 50%, var(--surface) 65%) 0 0 / 220% 100%; }
+.auth-form > *, .auth-side > div > * { animation: up .5s var(--ease) backwards; }
+.auth-form > :nth-child(2) { animation-delay: .06s; } .auth-form > :nth-child(3) { animation-delay: .12s; } .auth-form > :nth-child(n+4) { animation-delay: .18s; }
+.auth-side > div > :nth-child(1) { animation-delay: .2s; } .auth-side > div > :nth-child(2) { animation-delay: .32s; }
+.steps i { position: relative; overflow: hidden; background: var(--line) !important; }
+.steps i::after { content: ""; position: absolute; inset: 0; background: var(--accent); transform: scaleX(0); transform-origin: left; transition: transform .5s var(--ease); }
+.steps i.on::after { transform: none; }
+
+/* A reviewed change folds away before the list refreshes. */
+.change { max-height: 420px; }
+.change.leaving { max-height: 0; padding-block: 0; opacity: 0; transform: translateX(28px); overflow: hidden; pointer-events: none; transition: transform .24s ease-in, opacity .2s, max-height .3s .06s ease-out, padding .3s .06s ease-out; }
+.change .review .btn { opacity: .6; }
+.change:hover .review .btn, .change .review .btn:focus-visible { opacity: 1; }
+
+/* ------------------------------------------------------------- live signals */
+.pulse i { transform-origin: center; animation: grow-y .5s var(--spring) backwards; }
+.pulse i:nth-child(n+7) { animation-delay: .06s; } .pulse i:nth-child(n+13) { animation-delay: .12s; } .pulse i:nth-child(n+18) { animation-delay: .18s; } .pulse i:nth-child(n+22) { animation-delay: .24s; }
+.pulse .changed { box-shadow: 0 0 10px -1px color-mix(in srgb, var(--accent) 60%, transparent); }
+.s-checking i, .s-pending i { animation: ping 1.2s ease-out infinite; }
+.s-changed i, .l-critical::before { animation: ping 1s ease-out 3; }
+.delta del { animation: strike .5s .2s ease-out backwards; }
+.delta ins { animation: mark .9s .35s ease-out backwards; }
+.quote.new { animation: mark 1s .3s ease-out backwards; }
+.dotted i { animation: pop .35s var(--spring) backwards; }
+.btn:disabled:has(path[d^="M20 11a8"]) .icon { animation: spin 1s linear infinite; }
+
+/* ------------------------------------------------------------------ charts */
+.chart .column { transform-box: fill-box; transform-origin: bottom; animation: grow-y .6s var(--ease) backwards; }
+.chart .step { animation: wipe .9s var(--ease) backwards; }
+.chart .band { animation: fade-in .12s; }
+.bars li > i { transform-origin: left; animation: grow-x .7s var(--ease) backwards; transition: width .4s var(--ease); }
+.bars li:nth-child(2) > i { animation-delay: .06s; } .bars li:nth-child(3) > i { animation-delay: .12s; } .bars li:nth-child(n+4) > i { animation-delay: .18s; }
+.tip { transition: left .16s var(--ease); animation: fade-in .14s; }
+
+/* ----------------------------------------------------------------- overlays */
+dialog[open] { animation: pop .28s var(--ease); }
+dialog::backdrop { backdrop-filter: blur(4px); animation: fade-in .2s; }
+.popover { transform-origin: top right; animation: pop .2s var(--ease); }
+.toast { animation: pop .34s var(--spring); }
+.toast .icon path { stroke-dasharray: 60; animation: write .5s .1s ease-out backwards; }
+@keyframes write { from { stroke-dashoffset: 60; } }
+details[open] > :not(summary) { animation: up .3s var(--ease); }
+
+/* The new theme spreads from the switch in the top bar. */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+::view-transition-new(root) { animation: theme .4s var(--ease); }
+@keyframes theme { from { clip-path: circle(0 at calc(100% - 134px) 28px); } to { clip-path: circle(150% at calc(100% - 134px) 28px); } }
+
+@media (max-width: 600px) {
+  dialog:has(.dialog-body) { width: 100vw; max-width: 100vw; margin: auto 0 0; border-radius: 20px 20px 0 0; border-width: 1px 0 0; max-height: 92dvh; }
+  dialog[open]:has(.dialog-body) { animation: sheet .38s var(--ease); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation: none !important; transition: none !important; }
+  ::view-transition-new(root) { animation: none; }
+}
+
+/* ===================================================== second layer: the sheet, light and living signals */
+@property --sweep { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+
+/* The app sits on a raised sheet, with navigation on the desk behind it. */
+@media (min-width: 821px) {
+  .shell { grid-template-columns: 232px minmax(0, 1fr); }
+  .side { border-right: 0; padding: 20px 14px; }
+  .sheet { margin: 10px 10px 10px 0; border: 1px solid var(--line); border-radius: 20px; background: radial-gradient(1000px 460px at 70% -140px, var(--glow), transparent) no-repeat, color-mix(in srgb, var(--surface) 38%, var(--bg)); box-shadow: var(--lift); }
+  .topbar { border-radius: 19px 19px 0 0; }
+  .page { padding-top: 34px; }
+  .page-head h1 { font-size: 32px; letter-spacing: -.036em; line-height: 1.15; }
+}
+.card, .changes, .monitors, .figures { position: relative; border-radius: 16px; }
+.figures b { font-size: 32px; letter-spacing: -.035em; line-height: 1.25; }
+
+/* A light follows the pointer around the edge of each surface. */
+:is(.card, .changes, .monitors, .figures, .demo)::after { content: ""; position: absolute; z-index: 2; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none; opacity: 0; transition: opacity .35s; background: radial-gradient(280px at var(--mx, -400px) var(--my, -400px), color-mix(in srgb, var(--accent) 85%, transparent), transparent); mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+:is(.card, .changes, .monitors, .figures, .demo):hover::after { opacity: 1; }
+
+/* The primary action carries a light that circles its rim. */
+.btn.primary { position: relative; }
+.btn.primary::after { content: ""; position: absolute; inset: -1px; border-radius: inherit; padding: 1.5px; pointer-events: none; opacity: 0; transition: opacity .3s; background: conic-gradient(from var(--sweep), transparent 60%, #fff 88%, transparent); mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+.btn.primary:hover:not(:disabled)::after { opacity: .9; animation: sweep 1.8s linear infinite; }
+@keyframes sweep { to { --sweep: 360deg; } }
+
+/* Rolling digits */
+.odometer { position: relative; display: inline-block; }
+:is(.figures, .gauge) .odometer, :is(.figures, .gauge) .odometer span { font-size: inherit; color: inherit; }
+.reels { display: inline-flex; font-variant-numeric: tabular-nums; }
+.reel { display: block; height: 1lh; overflow: hidden; }
+.reel > span { display: block; transition: transform 1s cubic-bezier(.16, 1, .3, 1); }
+.reel i { display: block; height: 1lh; font-style: normal; }
+
+/* The heartbeat of real checks */
+.vitals .card-head { margin-bottom: 6px; }
+.vitals canvas { display: block; width: 100%; height: 124px; }
+.vitals .cursor { position: absolute; inset: 0 auto 0 0; width: 1px; background: linear-gradient(transparent, var(--line-strong), transparent); transition: left .16s var(--ease); pointer-events: none; }
+.vitals .tip { max-width: 220px; transition: left .16s var(--ease); }
+
+/* A line that a pulse keeps travelling along */
+.run { stroke-dasharray: .16 1.16; stroke-dashoffset: .16; animation: run 2.6s cubic-bezier(.5, 0, .5, 1) infinite; }
+@keyframes run { to { stroke-dashoffset: -1.16; } }
+.empty > svg path:first-child { stroke: var(--line-strong); }
+.empty > svg .run { filter: drop-shadow(0 0 5px var(--accent)); }
+
+/* Reading the page: a scan line passes over the value while a check runs. */
+.quote { position: relative; }
+.quote.scanning { overflow: hidden; }
+.quote.scanning::after { content: ""; position: absolute; inset: 0; width: 34%; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 26%, transparent)); border-right: 2px solid var(--accent); animation: scan 1.5s ease-in-out infinite; }
+@keyframes scan { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+.compare .beam { position: relative; display: grid; place-items: center; color: var(--accent); }
+.compare .beam .icon { animation: arrive 1s .1s var(--ease) backwards; }
+@keyframes arrive { from { opacity: 0; transform: translateX(-26px); } }
+.compare .quote.new { animation: settle 1.4s .2s ease-out backwards; }
+@keyframes settle { from { box-shadow: 0 0 0 1px var(--good), 0 0 40px -6px var(--good); } }
+.diff ins { animation: mark 1s ease-out backwards; }
+.diff del { animation: strike .7s ease-out backwards; }
+
+/* Importance dial */
+.gauge { position: relative; max-width: 230px; margin: 0 auto; width: 100%; color: var(--ink); }
+.gauge svg { display: block; width: 100%; }
+.gauge line { stroke: var(--line-strong); stroke-width: 3; stroke-linecap: round; }
+.gauge .lit { stroke: var(--lv); animation: tick .5s ease-out backwards; }
+@keyframes tick { from { stroke: var(--line-strong); } 30% { stroke-width: 5; } }
+.gauge > div { position: absolute; inset: auto 0 0; display: grid; justify-items: center; line-height: 1.2; }
+.gauge b { font-size: 40px; font-weight: 600; letter-spacing: -.045em; line-height: 1.05; }
+.gauge div > span:last-child { color: var(--muted); font-size: 13px; }
+.sonar { transform-box: fill-box; transform-origin: center; animation: sonar 2s ease-out infinite; }
+@keyframes sonar { from { opacity: .6; } to { opacity: 0; transform: scale(4.5); } }
+
+/* Command palette: one highlight glides between results. */
+.palette ul { position: relative; }
+.palette ul::before { content: ""; position: absolute; left: 0; top: 0; width: var(--w, 0); height: var(--h, 0); transform: translate(var(--x, 0), var(--y, 0)); opacity: var(--on, 0); border-radius: 9px; background: var(--accent-soft); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent) inset; transition: transform .2s var(--ease); }
+.palette li { position: relative; }
+.palette li[aria-selected=true] { background: none; }
+.palette li[aria-selected=true] .icon { color: var(--accent); }
+.toast { transition: opacity .25s, transform .25s ease-in; }
+.toast.leaving { opacity: 0; transform: translateY(10px) scale(.96); }
+
+/* Moving between pages: the content changes over while a clicked row's title travels up to become the heading. */
+.page-head h1 { view-transition-name: title; width: fit-content; }
+[data-vt=theme] .page-head h1 { view-transition-name: none; }
+::view-transition-group(title) { animation-duration: .42s; animation-timing-function: var(--ease); }
+::view-transition-old(title), ::view-transition-new(title) { height: 100%; width: auto; animation-duration: .25s; }
+:root:not([data-vt])::view-transition-old(root) { animation: fade-out .14s ease-out both; }
+:root:not([data-vt])::view-transition-new(root) { animation: fade-in .3s ease-out both; }
+@keyframes fade-out { to { opacity: 0; } }
+
+@media (max-width: 600px) { .figures b { font-size: 27px; } .vitals canvas { height: 96px; } .vitals .card-head > span { display: none; } }
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation: none !important; transition: none !important; }
+  .run { display: none; }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+}
+
+/* ================================================================= filters */
+.filterbar { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.filters select { flex: 0 1 auto; width: auto; max-width: 200px; }
+.filters select.set { border-color: var(--accent); background-color: var(--accent-soft); color: var(--accent-ink); font-weight: 500; }
+.filters .sort { margin-left: auto; }
+.search { max-width: 320px; }
+.search input { padding-right: 38px; }
+.search > button, .search > .kbd { position: absolute; right: 9px; top: 9px; }
+.search > .kbd { pointer-events: none; }
+.search:focus-within > .kbd { opacity: 0; }
+.search > button { width: 26px; height: 26px; top: 6px; right: 6px; display: grid; place-items: center; border: 0; border-radius: 7px; background: none; color: var(--muted); cursor: pointer; }
+.search > button:hover { background: var(--raised); color: var(--ink); }
+.search > button .icon { position: static; width: 14px; height: 14px; color: inherit; }
+.seg .n { margin-left: 7px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--faint); }
+.seg [aria-pressed=true] .n { color: var(--accent-ink); }
+.found { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 28px; font-size: 13px; }
+.found > .muted { margin-right: 4px; font-variant-numeric: tabular-nums; }
+.chip { font: inherit; font-weight: 500; display: inline-flex; align-items: center; gap: 6px; max-width: 260px; min-height: 28px; padding: 2px 8px 2px 11px; border-radius: 99px; border: 1px solid color-mix(in srgb, var(--accent) 34%, transparent); background: var(--accent-soft); color: var(--accent-ink); cursor: pointer; animation: pop .26s var(--spring); transition: border-color .16s, background .16s; }
+.chip:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.chip .icon { width: 13px; height: 13px; transition: rotate .3s var(--spring); }
+.chip:hover .icon { rotate: 90deg; }
+.results { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+.results, .changes, .monitors { transition: opacity .2s; }
+.stale { opacity: .5; }
+
+.filterbar.slim { display: flex; flex-wrap: wrap; align-items: center; }
+
+/* Every dropdown: our own arrow, and where the browser allows it our own list too. */
+select { appearance: none; cursor: pointer; padding-right: 32px; text-overflow: ellipsis; background-repeat: no-repeat; background-size: 5px 5px; background-position: right 17px center, right 12px center; background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(-45deg, transparent 50%, var(--muted) 50%); }
+@supports (appearance: base-select) {
+  select, ::picker(select) { appearance: base-select; }
+  select { background-image: none; padding-right: 11px; display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+  select::picker-icon { content: ""; width: 7px; height: 7px; margin: 0 3px 4px auto; flex: none; border: solid var(--muted); border-width: 0 1.7px 1.7px 0; rotate: 45deg; transition: rotate .25s var(--ease), margin .25s var(--ease); }
+  select:open::picker-icon { rotate: 225deg; margin-bottom: -3px; }
+  select:open { border-color: var(--accent); }
+  ::picker(select) { margin-top: 6px; padding: 6px; border: 1px solid var(--line-strong); border-radius: 13px; background: var(--surface); color: var(--ink); box-shadow: var(--shadow); max-height: 340px; animation: pop .2s var(--ease); }
+  option { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 5px 11px; border-radius: 8px; font-weight: 400; cursor: pointer; }
+  option:hover, option:focus-visible { background: var(--raised); outline: 0; }
+  option:checked { background: var(--accent-soft); color: var(--accent-ink); font-weight: 500; }
+  option::checkmark { content: ""; order: 1; margin-left: auto; width: 5px; height: 10px; border: solid var(--accent); border-width: 0 2px 2px 0; rotate: 45deg; }
+}
+@media (max-width: 600px) {
+  .filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .filters .search { grid-column: 1 / -1; max-width: none; }
+  .filters select { width: 100%; max-width: none; margin: 0; }
+}
