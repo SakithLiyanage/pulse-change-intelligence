@@ -1,9 +1,9 @@
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { FEEDBACK_VERDICTS, IMPORTANCE_LEVELS, type ChangeDetailDto, type ChangeDto, type ExtractedSummary, type MonitorDto } from '@pulse/shared';
 import { api, useApi } from '../api';
 import { Gauge } from '../charts';
-import { Counted, FilterBar, useFilters } from '../filters';
+import { Counted, FilterBar, pageOf, Pager, useFilters } from '../filters';
 import { Icon, type IconName } from '../icons';
 import { Button, byDay, Card, ChangeRow, Empty, full, headline, LevelPill, Load, Page, plural, Quote, Segmented, Time, useAction, words } from '../ui';
 
@@ -12,9 +12,7 @@ const seen = () => window.dispatchEvent(new Event('pulse:seen'));
 
 export function Changes() {
   const f = useFilters('q', 'status', 'level', 'category', 'monitorId', 'days');
-  const [limit, setLimit] = useState(50);
-  const query = new URLSearchParams(f.params);
-  query.set('limit', String(limit));
+  const { query } = pageOf(f);
   const res = useApi<{ items: ChangeDto[]; total: number; counts: Record<string, number> }>(`/changes?${query}`, 15_000, true);
   const monitors = useApi<{ items: MonitorDto[] }>('/monitors?limit=200&sort=name').data?.items ?? [];
   const counts = res.data?.counts;
@@ -45,9 +43,9 @@ export function Changes() {
               <div className="changes">{items.map(row)}</div>
             </section>
           ))}
-          {d.total > d.items.length && limit < 200 && <div className="row"><Button onClick={() => setLimit(200)}>Show more</Button></div>}
+          <Pager filters={f} total={d.total} />
         </div>
-      ) : (
+      ) : d.total > 0 ? <Pager filters={f} total={d.total} /> : (
         <Card>{status === 'new' && all !== undefined && !['q', 'level', 'category', 'monitorId', 'days'].some(f.get)
           ? <Empty title="Everything is reviewed" />
           : f.active

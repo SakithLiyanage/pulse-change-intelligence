@@ -8,6 +8,7 @@ import { Logger } from '../common/logger.js';
 export class Scheduler {
   private readonly log = new Logger('scheduler');
   private timer: NodeJS.Timeout | null = null;
+  private running: Promise<void> | null = null;
 
   constructor(
     private readonly db: Db,
@@ -25,14 +26,17 @@ export class Scheduler {
       } catch (err) {
         this.log.error('scheduler tick failed', { err: (err as Error).message });
       }
-      this.timer = setTimeout(loop, this.intervalMs);
+      if (this.timer) this.timer = setTimeout(next, this.intervalMs);
     };
-    this.timer = setTimeout(loop, 0);
+    const next = () => void (this.running = loop());
+    this.timer = setTimeout(next, 0);
   }
 
-  stop() {
+  /** Waits for a tick in progress, so the database can be closed afterwards. */
+  async stop() {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    await this.running;
   }
 
   /** Enqueue checks for all due monitors and advance their schedules. Returns the number enqueued. */

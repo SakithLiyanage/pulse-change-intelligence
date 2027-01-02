@@ -61,7 +61,9 @@ const schema = z.object({
 export type AppConfig = z.infer<typeof schema>;
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Partial<Record<keyof AppConfig, string>> = {}): AppConfig {
-  const parsed = schema.safeParse({ ...env, ...overrides });
+  // "AI_MODEL=" in .env, or a variable Docker Compose passes on empty, means "not set".
+  const given = Object.fromEntries(Object.entries({ ...env, ...overrides }).filter(([, v]) => v !== ''));
+  const parsed = schema.safeParse(given);
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
     throw new Error(`Invalid configuration: ${issues}`);

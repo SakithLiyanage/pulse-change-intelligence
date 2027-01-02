@@ -32,7 +32,7 @@ const ENDPOINTS = [
   ['PATCH, DELETE /monitors/:id', 'monitors:write', 'Edit or delete one monitor'],
   ['POST /monitors/:id/check', 'monitors:write', 'Queue a check now (once per minute)'],
   ['GET /monitors/:id/checks', 'monitors:read', 'Recent check runs'],
-  ['GET /changes', 'monitors:read', 'List changes. Filters: monitorId, level, category, status'],
+  ['GET /changes', 'monitors:read', 'List changes. Filters: q, monitorId, level, category, status, days, sort, limit, offset'],
   ['GET /changes/:id', 'monitors:read', 'One change with diff, values and explanation'],
   ['POST /changes/:id/feedback', 'monitors:write', 'Mark as important, not_important, resolved or false_positive'],
   ['GET /notifications', 'notifications:read', 'List alerts and their delivery state'],

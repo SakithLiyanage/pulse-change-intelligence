@@ -1,7 +1,7 @@
 /** Daily / weekly summaries: built from stored results, kept in the dashboard and optionally emailed. */
 import { randomUUID } from 'node:crypto';
 import type { DigestContent } from '@pulse/shared';
-import type { Db } from '../database/db.js';
+import { toJson, type Db } from '../database/db.js';
 import { recordActivity } from '../common/activity.js';
 import type { AiService } from './ai.js';
 import { renderEmail } from './mailer.js';
@@ -55,7 +55,7 @@ export class DigestService {
       const rows = await q.query(
         `INSERT INTO digests (id, user_id, period_key, period_start, period_end, content, email_status) VALUES ($1,$2,$3,$4,$5,$6,$7)
          ON CONFLICT (user_id, period_key) DO NOTHING RETURNING id`,
-        [id, userId, key, from.toISOString(), now.toISOString(), JSON.stringify(content), mail ? 'pending' : 'skipped'],
+        [id, userId, key, from.toISOString(), now.toISOString(), toJson(content), mail ? 'pending' : 'skipped'],
       );
       if (!rows.length) return null;
       if (mail) await enqueue(q, 'email', { digestId: id }, { idempotencyKey: `digest:${id}`, maxAttempts: 5 });

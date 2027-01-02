@@ -54,8 +54,10 @@ export function scoreChange(
   const d = change.details;
 
   if (change.category === 'price_change') {
-    const pct = Math.abs(Number(d.percent ?? 0));
-    if (pct >= 20) (score += 20), factors.push(`large price move (${pct}%)`);
+    const pct = Math.abs(Number(d.percent));
+    // No percentage: the currency changed, or the price was zero before.
+    if (d.percent === null || d.percent === undefined) (score += 10), factors.push(d.currencyChanged ? 'currency changed' : 'was free before');
+    else if (pct >= 20) (score += 20), factors.push(`large price move (${pct}%)`);
     else if (pct >= 10) (score += 12), factors.push(`notable price move (${pct}%)`);
     else if (pct >= 5) (score += 6), factors.push(`moderate price move (${pct}%)`);
     else if (pct < 1) (score -= 15), factors.push(`tiny price move (${pct}%)`);

@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { LoginInput, RegisterInput, SessionDto, UserDto } from '@pulse/shared';
-import { DB, type Db, type Queryable } from '../database/db.js';
+import { DB, isUniqueViolation, type Db, type Queryable } from '../database/db.js';
 import { CONFIG, type AppConfig } from '../config.js';
 import { AppError, notFound, type AuthContext } from '../common/http.js';
 import { audit } from '../common/activity.js';
@@ -44,7 +44,8 @@ export class AuthService {
 
   async register(input: RegisterInput, meta: { ip: string; userAgent?: string }) {
     const exists = await this.db.query(`SELECT 1 FROM users WHERE lower(email) = lower($1) AND deleted_at IS NULL`, [input.email]);
-    if (exists.length) throw new AppError(409, 'EMAIL_TAKEN', 'An account with this email already exists.');
+    const taken = () => new AppError(409, 'EMAIL_TAKEN', 'An account with this email already exists.');
+    if (exists.length) throw taken();
     const id = randomUUID();
     const hash = await hashPassword(input.password);
     await this.db.tx(async (q) => {
@@ -53,6 +54,9 @@ export class AuthService {
       await q.query(`INSERT INTO notification_preferences (user_id) VALUES ($1)`, [id]);
       if (this.email.enabled) await queueAccountEmail(q, 'verify', id);
       await audit(q, { userId: id, action: 'auth.register', ip: meta.ip, userAgent: meta.userAgent });
+    }).catch((err) => {
+      // Two requests can pass the check above together; the unique index lets only one of them in.
+      throw isUniqueViolation(err) ? taken() : err;
     });
     return this.createSession(id, meta);
   }

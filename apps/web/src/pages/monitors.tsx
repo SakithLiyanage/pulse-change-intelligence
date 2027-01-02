@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { FREQUENCIES, IMPORTANCE_LEVELS, MONITOR_TYPES, RENDERING, SENSITIVITIES, USER_IMPORTANCE, type ChangeDto, type CheckRunDto, type CollectionDto, type MonitorDto } from '@pulse/shared';
 import { api, useApi } from '../api';
 import { PriceChart, type PricePoint } from '../charts';
-import { FilterBar, useFilters } from '../filters';
+import { FilterBar, pageOf, Pager, useFilters } from '../filters';
 import { Icon, type IconName } from '../icons';
 import { morphTitle } from '../motion';
 import { Button, Card, ChangeRow, Confirm, Dialog, Empty, every, Field, Load, Options, Page, plural, PulseStrip, Quote, StatusPill, Time, useAction, useSession, words } from '../ui';
@@ -102,11 +102,7 @@ export function Monitors() {
   const [deleting, setDeleting] = useState(false);
   const { busy, run } = useAction();
   const go = useNavigate();
-  const page = Number(params.get('page') ?? 0);
-  const query = new URLSearchParams(params);
-  query.delete('page');
-  query.set('limit', '50');
-  query.set('offset', String(page * 50));
+  const { query } = pageOf(f);
   const res = useApi<{ items: MonitorDto[]; total: number }>(`/monitors?${query}`, 10_000, true);
   const collections = useApi<CollectionDto[]>('/collections').data ?? [];
   useEffect(() => setPicked([]), [params]);
@@ -146,7 +142,7 @@ export function Monitors() {
           <Button className="sm" variant="danger" onClick={() => setDeleting(true)}>Delete</Button>
         </div>
       )}
-      <Load res={res}>{(d) => d.items.length === 0 ? (
+      <Load res={res}>{(d) => d.items.length === 0 ? d.total > 0 ? <Pager filters={f} total={d.total} /> : (
         <Card>{f.active
           ? <Empty title="No monitors match these filters"><Button onClick={f.clear}>Clear filters</Button></Empty>
           : <Empty title="Nothing is being monitored yet"><p>Add a page by address, or use the browser extension to pick one element.</p><Button variant="primary" icon="plus" onClick={() => setCreating(true)}>New monitor</Button></Empty>}</Card>
@@ -170,7 +166,7 @@ export function Monitors() {
               </article>
             ))}
           </div>
-          {d.total > 50 && <div className="row end"><span className="muted">{page * 50 + 1} to {Math.min(d.total, page * 50 + 50)} of {d.total}</span><Button disabled={!page} onClick={() => f.set('page', String(page - 1))}>Previous</Button><Button disabled={(page + 1) * 50 >= d.total} onClick={() => f.set('page', String(page + 1))}>Next</Button></div>}
+          <Pager filters={f} total={d.total} />
         </>
       )}</Load>
       {creating && <MonitorDialog onClose={() => setCreating(false)} onSaved={(m) => go(`/app/monitors/${m.id}`)} />}

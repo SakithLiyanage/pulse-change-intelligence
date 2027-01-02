@@ -12,6 +12,9 @@ x-pulse: &pulse
     TRUST_PROXY: ${TRUST_PROXY:-loopback,uniquelocal}
     EMAIL_TRANSPORT: ${EMAIL_TRANSPORT:-none}
     SMTP_URL: ${SMTP_URL:-}
+    AI_BASE_URL: ${AI_BASE_URL:-}
+    AI_MODEL: ${AI_MODEL:-}
+    AI_API_KEY: ${AI_API_KEY:-}
     BROWSER_RENDERING: ${BROWSER_RENDERING:-false}
     BROWSER_SANDBOX: ${BROWSER_SANDBOX:-true}
     EMAIL_FROM: ${EMAIL_FROM:-PULSE <alerts@pulse.invalid>}

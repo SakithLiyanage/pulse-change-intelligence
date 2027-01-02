@@ -53,13 +53,13 @@ export function inQuietHours(hour: number, start: number | null, end: number | n
   return start < end ? hour >= start && hour < end : hour >= start || hour < end;
 }
 
-/** Earliest time at or after `now` that is outside quiet hours (hour resolution). */
+/** Earliest time at or after `now` that is outside quiet hours. Steps of 15 minutes: some time zones are offset by 30 or 45. */
 export function quietHoursRelease(now: Date, prefs: Pick<Prefs, 'quiet_start_hour' | 'quiet_end_hour' | 'timezone'>): Date {
   if (!inQuietHours(localHour(now, prefs.timezone), prefs.quiet_start_hour, prefs.quiet_end_hour)) return now;
   const t = new Date(now);
-  t.setUTCMinutes(0, 0, 0);
-  for (let i = 0; i < 25; i++) {
-    t.setUTCHours(t.getUTCHours() + 1);
+  t.setUTCMinutes(Math.floor(t.getUTCMinutes() / 15) * 15, 0, 0);
+  for (let i = 0; i < 25 * 4; i++) {
+    t.setUTCMinutes(t.getUTCMinutes() + 15);
     if (!inQuietHours(localHour(t, prefs.timezone), prefs.quiet_start_hour, prefs.quiet_end_hour)) return t;
   }
   return now;

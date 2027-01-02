@@ -4,7 +4,8 @@
  * - Claiming uses FOR UPDATE SKIP LOCKED, so many workers can share a queue.
  * - Each claim takes a time-limited lease. If a worker dies, the lease expires and another worker
  *   reclaims the job (crash recovery); attempts are counted on every claim.
- * - Failures are retried with exponential backoff until max_attempts.
+ * - Failures are retried with exponential backoff until max_attempts, whatever their cause: an unexpected error is
+ *   often a lost connection.
  * - idempotency_key de-duplicates enqueues (e.g. one check per monitor per scheduled slot).
  * - Queued jobs can be cancelled; handlers re-check their subject's state before doing work.
  */
@@ -107,7 +108,9 @@ export class Worker {
         await this.failExhausted();
         const jobs = await this.claim(free);
         claimedCount = jobs.length;
-        for (const job of jobs) void this.run(job);
+        for (const job of jobs) {
+          this.run(job).catch((err: Error) => this.log.error('result not recorded; the job runs again when its lease ends', { queue: this.queue, jobId: job.id, err: err.message }));
+        }
       }
     } catch (err) {
       this.log.error('claim failed', { queue: this.queue, err: (err as Error).message });
@@ -167,21 +170,21 @@ export class Worker {
       this.metrics.succeeded++;
       this.log.debug('job succeeded', { queue: this.queue, jobId: job.id, ms: Date.now() - started });
     } catch (err) {
-      const retry = err instanceof RetryableError && job.attempts < job.max_attempts;
+      const retry = job.attempts < job.max_attempts;
       const message = (err as Error).message?.slice(0, 1000) ?? String(err);
       if (retry) {
         const backoffSec = Math.min(3600, 30 * 2 ** (job.attempts - 1));
         await this.db.query(
           `UPDATE jobs SET status = 'queued', last_error = $2, run_at = now() + ($3 || ' seconds')::interval,
-                  locked_by = NULL, lease_expires_at = NULL, updated_at = now() WHERE id = $1`,
-          [job.id, message, String(backoffSec)],
+                  locked_by = NULL, lease_expires_at = NULL, updated_at = now() WHERE id = $1 AND locked_by = $4`,
+          [job.id, message, String(backoffSec), this.workerId],
         );
         this.metrics.retried++;
         this.log.warn('job failed, will retry', { queue: this.queue, jobId: job.id, attempt: job.attempts, backoffSec, err: message });
       } else {
         await this.db.query(
-          `UPDATE jobs SET status = 'failed', last_error = $2, finished_at = now(), updated_at = now(), lease_expires_at = NULL WHERE id = $1`,
-          [job.id, message],
+          `UPDATE jobs SET status = 'failed', last_error = $2, finished_at = now(), updated_at = now(), lease_expires_at = NULL WHERE id = $1 AND locked_by = $3`,
+          [job.id, message, this.workerId],
         );
         this.metrics.failed++;
         this.log.warn('job failed permanently', { queue: this.queue, jobId: job.id, attempt: job.attempts, err: message });

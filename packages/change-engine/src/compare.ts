@@ -14,7 +14,7 @@ import type {
 } from './types.js';
 import { diffSequences } from './diff.js';
 import { cosmeticKey, maskVolatile, similarity } from './text.js';
-import { isAvailabilityState } from './values.js';
+import { extractValues, isAvailabilityState } from './values.js';
 
 export type RawChange = Omit<DetectedChange, 'importance'>;
 
@@ -76,16 +76,103 @@ function pairValues<T extends { context: string }>(a: T[], b: T[]): { pairs: Arr
   return { pairs, onlyA, onlyB, byIndex: false };
 }
 
+/* ------------------------------------------------------------------------------- hunks */
+
+/** Blocks that were replaced in one place: what was there, and what is there now. */
+interface Hunk {
+  dels: ContentBlock[];
+  ins: ContentBlock[];
+}
+
+/** Every place where the two versions differ. Blocks that only moved are left out. */
+function findHunks(prev: ContentBlock[], curr: ContentBlock[], noiseFilters: NoiseFilters): Hunk[] {
+  // Masked like the page as a whole, or a timestamp would count as a change whenever something else changed too.
+  const keyed = (blocks: ContentBlock[]) =>
+    blocks.map((block) => {
+      const masked = maskVolatile(block.text, noiseFilters).text;
+      return { block, key: `${cosmeticKey(masked)}\u0000${currencySigns(masked)}` };
+    });
+  const ops = diffSequences(keyed(prev), keyed(curr), (x, y) => x.key === y.key);
+
+  const inserted = new Map<string, number>();
+  for (const { op, item } of ops) if (op === 'insert') inserted.set(item.key, (inserted.get(item.key) ?? 0) + 1);
+  const moved = new Map<string, number>();
+  for (const { op, item } of ops) {
+    const left = (inserted.get(item.key) ?? 0) - (moved.get(item.key) ?? 0);
+    if (op === 'delete' && left > 0) moved.set(item.key, (moved.get(item.key) ?? 0) + 1);
+  }
+  const skip = { delete: new Map(moved), insert: new Map(moved) };
+
+  const hunks: Hunk[] = [];
+  let open: Hunk | null = null;
+  for (const { op, item } of ops) {
+    if (op === 'equal') {
+      open = null;
+      continue;
+    }
+    const movedLeft = skip[op].get(item.key) ?? 0;
+    if (movedLeft > 0) {
+      skip[op].set(item.key, movedLeft - 1);
+      continue;
+    }
+    if (!open) hunks.push((open = { dels: [], ins: [] }));
+    (op === 'delete' ? open.dels : open.ins).push(item.block);
+  }
+  return hunks;
+}
+
+const currencySigns = (text: string) => (text.match(/\p{Sc}/gu) ?? []).join('');
+
 /* ------------------------------------------------------------------------------ prices */
 
-function comparePrices(prev: PriceValue[], curr: PriceValue[]): RawChange[] {
+interface LabelledPrice extends PriceValue {
+  /** The words next to the price, which say what it is the price of. */
+  label: string;
+}
+
+/**
+ * Pairs the prices inside edited blocks. Position alone is not enough: when one product leaves a list and another
+ * joins it, every price in between keeps its product but not its position.
+ */
+function pairPrices(prev: PriceValue[], curr: PriceValue[], hunks: Hunk[], ctx: ResolvedContext): { pairs: Array<[PriceValue, PriceValue]>; certain: Set<PriceValue> } {
+  const certain = new Set<PriceValue>();
+  if (prev.length === 1 && curr.length === 1) return { pairs: [[prev[0]!, curr[0]!]], certain: certain.add(prev[0]!) };
+  const pricesIn = (blocks: ContentBlock[]): LabelledPrice[] =>
+    blocks.flatMap((b) => extractValues(b.text, ctx.now).prices.map((p) => ({ ...p, label: b.text.replace(/\S*\d\S*/g, ' ') })));
+  const pairs: Array<[PriceValue, PriceValue]> = [];
+  const restA: LabelledPrice[] = [];
+  const restB: LabelledPrice[] = [];
+  for (const h of hunks) {
+    const a = pricesIn(h.dels);
+    const b = pricesIn(h.ins);
+    if (a.length === b.length && (a.length === 1 || a.every((x, i) => similarity(x.label, b[i]!.label) >= 0.5))) {
+      a.forEach((x, i) => (pairs.push([x, b[i]!]), certain.add(x)));
+    } else {
+      restA.push(...a);
+      restB.push(...b);
+    }
+  }
+  if (restA.length * restB.length <= MAX_PAIRINGS) {
+    const candidates = restA.flatMap((a, i) => restB.map((b, j) => ({ a, b, distance: Math.abs(i - j), s: similarity(a.label, b.label) }))).filter((c) => c.s > 0.3);
+    candidates.sort((x, y) => y.s - x.s || x.distance - y.distance);
+    const used = new Set<LabelledPrice>();
+    for (const { a, b } of candidates) {
+      if (used.has(a) || used.has(b)) continue;
+      used.add(a).add(b);
+      pairs.push([a, b]);
+    }
+  }
+  return { pairs, certain };
+}
+
+function comparePrices(prev: PriceValue[], curr: PriceValue[], hunks: Hunk[], ctx: ResolvedContext): RawChange[] {
   if (prev.length === 0 || curr.length === 0) return [];
-  const { pairs, byIndex } = pairValues(prev, curr);
+  const { pairs, certain } = pairPrices(prev, curr, hunks, ctx);
   const out: RawChange[] = [];
   for (const [a, b] of pairs) {
     if (a.amount === b.amount && a.currency === b.currency) continue;
     const delta = round2(b.amount - a.amount);
-    const percent = a.amount !== 0 ? round2((delta / a.amount) * 100) : null;
+    const percent = a.amount !== 0 && a.currency === b.currency ? round2((delta / a.amount) * 100) : null;
     out.push({
       category: 'price_change',
       before: a.raw,
@@ -95,13 +182,14 @@ function comparePrices(prev: PriceValue[], curr: PriceValue[]): RawChange[] {
         to: b.amount,
         currency: b.currency ?? a.currency,
         currencyChanged: a.currency !== b.currency,
+        ...(a.currency !== b.currency ? { fromCurrency: a.currency } : {}),
         delta,
         percent,
-        direction: delta < 0 ? 'decrease' : delta > 0 ? 'increase' : 'unchanged',
+        direction: a.currency !== b.currency || delta === 0 ? 'unchanged' : delta < 0 ? 'decrease' : 'increase',
         contextBefore: a.context,
         contextAfter: b.context,
       },
-      confidence: byIndex ? 0.95 : 0.8,
+      confidence: certain.has(a) ? 0.95 : 0.8,
       source: 'numeric',
     });
   }
@@ -118,7 +206,9 @@ function compareDates(prev: DateValue[], curr: DateValue[], ctx: ResolvedContext
   const remaining = [...curr];
   const removed: DateValue[] = [];
   for (const d of prev) {
-    const idx = remaining.findIndex((c) => c.iso === d.iso);
+    let idx = remaining.findIndex((c) => c.iso === d.iso);
+    // "March 1" is read as next year's once it has passed. The page still says the same day.
+    if (idx < 0) idx = remaining.findIndex((c) => !c.hasYear && c.iso.slice(5) === d.iso.slice(5));
     if (idx >= 0) remaining.splice(idx, 1);
     else removed.push(d);
   }
@@ -259,15 +349,9 @@ function sections(blocks: ContentBlock[], include: (i: number) => boolean, ctx: 
 
 type NoiseFilters = Array<(text: string) => string>;
 
-function compareBlocks(prev: ContentBlock[], curr: ContentBlock[], ctx: ResolvedContext, noiseFilters: NoiseFilters): BlockChange[] {
-  // Masked like the page as a whole, or a timestamp would count as a change whenever something else changed too.
-  const keyed = (blocks: ContentBlock[]) => blocks.map((block) => ({ block, key: cosmeticKey(maskVolatile(block.text, noiseFilters).text) }));
-  const ops = diffSequences(keyed(prev), keyed(curr), (x, y) => x.key === y.key);
+function compareBlocks(hunks: Hunk[], ctx: ResolvedContext): BlockChange[] {
   const out: BlockChange[] = [];
-
-  let dels: ContentBlock[] = [];
-  let ins: ContentBlock[] = [];
-  const flushHunk = () => {
+  for (const { dels, ins } of hunks) {
     const usedIns = new Set<number>();
     const gone = new Set<number>();
     const canPair = dels.length * ins.length <= MAX_PAIRINGS;
@@ -313,16 +397,7 @@ function compareBlocks(prev: ContentBlock[], curr: ContentBlock[], ctx: Resolved
     } else {
       for (const s of sections(ins, (j) => !usedIns.has(j), ctx)) out.push({ category: 'addition', before: null, after: s.text, details: s.details, confidence: 0.9, source: 'exact' });
     }
-    dels = [];
-    ins = [];
-  };
-
-  for (const { op, item } of ops) {
-    if (op === 'equal') flushHunk();
-    else if (op === 'delete') dels.push(item.block);
-    else ins.push(item.block);
   }
-  flushHunk();
   return out;
 }
 
@@ -487,7 +562,7 @@ export function compareDeterministic(prev: ExtractedContent, curr: ExtractedCont
     return { changes, ignored, unexplained: [] };
   }
 
-  if (cosmeticKey(prev.comparableText) === cosmeticKey(curr.comparableText)) {
+  if (cosmeticKey(prev.comparableText) === cosmeticKey(curr.comparableText) && currencySigns(prev.comparableText) === currencySigns(curr.comparableText)) {
     if (ctx.sensitivity !== 'high') {
       ignored.push('Only formatting, punctuation or letter case changed.');
       return { changes: [], ignored, unexplained: [] };
@@ -499,14 +574,15 @@ export function compareDeterministic(prev: ExtractedContent, curr: ExtractedCont
     };
   }
 
+  const hunks = findHunks(prev.blocks, curr.blocks, noiseFilters);
   let valueChanges: RawChange[] = [
-    ...comparePrices(prev.prices, curr.prices),
+    ...comparePrices(prev.prices, curr.prices, hunks, ctx),
     ...compareDates(prev.dates, curr.dates, ctx),
     ...compareNumbers(prev.numbers, curr.numbers),
     ...compareStates(prev.states, curr.states),
   ];
 
-  const edits = foldIntoValueChanges(compareBlocks(prev.blocks, curr.blocks, ctx, noiseFilters), valueChanges, ctx);
+  const edits = foldIntoValueChanges(compareBlocks(hunks, ctx), valueChanges, ctx);
   const folded = foldAddedAndRemoved(edits.blocks, edits.values, ctx);
   const blockChanges = folded.blocks;
   // Every number is part of some sentence. If no sentence pair backs a number change up, two unrelated numbers were
@@ -527,7 +603,9 @@ export function compareDeterministic(prev: ExtractedContent, curr: ExtractedCont
 
   const keptChanges = kept.map(stripSimilarity);
   const changes: RawChange[] = [...valueChanges, ...keptChanges];
-  if (changes.length === 0) {
+  if (changes.length === 0 && hunks.length === 0 && ctx.sensitivity !== 'high') {
+    ignored.push('The same content was only put in a different order.');
+  } else if (changes.length === 0) {
     // Text hash changed but nothing survived: e.g. a block moved.
     changes.push({
       category: 'modification',

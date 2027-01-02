@@ -39,7 +39,8 @@ export function parseLocalizedNumber(raw: string): number {
 const CURRENCY_PREFIX =
   '(US\\$|C\\$|A\\$|NZ\\$|S\\$|HK\\$|\\$|€|£|¥|₹|₨|₩|Rs\\.?|LKR|USD|EUR|GBP|INR|JPY|AUD|CAD|SGD|CHF|CNY)';
 const CURRENCY_SUFFIX = '(€|£|\\$|USD|EUR|GBP|LKR|INR|JPY|AUD|CAD|SGD|CHF|CNY|zł|kr|Kč)';
-const AMOUNT = '(\\d{1,3}(?:[,.\\s]\\d{3})+(?:[.,]\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?)';
+// Blocks are separated by line breaks, so a number never continues on the next line ("$49" above "250 reviews").
+const AMOUNT = '(\\d{1,3}(?:[,. ]\\d{3})+(?:[.,]\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?)';
 
 const PREFIX_RE = new RegExp(`${CURRENCY_PREFIX}\\s?${AMOUNT}(?![\\d])`, 'gi');
 const SUFFIX_RE = new RegExp(`(?<![\\d.,])${AMOUNT}\\s?${CURRENCY_SUFFIX}(?![\\p{L}])`, 'giu');
@@ -61,16 +62,25 @@ export function extractPrices(text: string, used: Span[] = []): PriceValue[] {
     re.lastIndex = 0;
     for (const m of text.matchAll(re)) {
       const start = m.index ?? 0;
-      const end = start + m[0].length;
-      if (overlaps(used, start, end)) continue;
       const isPrefix = re === PREFIX_RE;
       const symbol = (isPrefix ? m[1] : m[2]) ?? '';
-      const amountRaw = (isPrefix ? m[2] : m[1]) ?? '';
-      const amount = parseLocalizedNumber(amountRaw);
+      let amountRaw = (isPrefix ? m[2] : m[1]) ?? '';
+      let raw = m[0];
+      if (isPrefix && /[$£]$/.test(symbol) && amountRaw.includes(' ')) {
+        // "$49 250 reviews": these currencies do not use spaces between thousands.
+        const first = amountRaw.slice(0, amountRaw.indexOf(' '));
+        raw = raw.slice(0, raw.length - amountRaw.length + first.length);
+        amountRaw = first;
+      }
+      const end = start + raw.length;
+      if (overlaps(used, start, end)) continue;
+      // "1.299 €" is a thousand and more; "$1.299" is a fuel price.
+      const dotThousands = /^\d{1,3}(?:\.\d{3})+$/.test(amountRaw) && (!isPrefix || symbol === '€' || /^eur$/i.test(symbol));
+      const amount = parseLocalizedNumber(dotThousands ? amountRaw.replace(/\./g, '') : amountRaw);
       if (!Number.isFinite(amount)) continue;
       used.push([start, end]);
       out.push({
-        raw: m[0].trim(),
+        raw: raw.trim(),
         amount,
         currency: currencyCode(symbol),
         context: contextWindow(text, start, end, 40),
@@ -98,12 +108,12 @@ const DATE_PATTERNS: Array<{ re: RegExp; parse: (m: RegExpMatchArray, order: Dat
   },
   {
     // January 20, 2027 | Jan 20th 2027 | January 20
-    re: new RegExp(`\\b${MONTH}\\s+${DAY}(?:,?\\s+${YEAR})?\\b`, 'gi'),
+    re: new RegExp(`\\b${MONTH} +${DAY}(?:,? +${YEAR})?\\b`, 'gi'),
     parse: (m) => [m[3] ? Number(m[3]) : null, monthNum(m[1]), Number(m[2])],
   },
   {
     // 20 January 2027 | 20th of January | 20 Jan, 2027
-    re: new RegExp(`\\b${DAY}\\s+(?:of\\s+)?${MONTH}(?:,?\\s+${YEAR})?\\b`, 'gi'),
+    re: new RegExp(`\\b${DAY} +(?:of +)?${MONTH}(?:,? +${YEAR})?\\b`, 'gi'),
     parse: (m) => [m[3] ? Number(m[3]) : null, monthNum(m[2]), Number(m[1])],
   },
   {

@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { createMonitorSchema, type CheckRunDto, type MonitorDto, type MonitorStatus, type UpdateMonitorInput } from '@pulse/shared';
-import { DB, type Db } from '../database/db.js';
+import { DB, toJson, type Db } from '../database/db.js';
 import { CONFIG, type AppConfig } from '../config.js';
 import { AppError, notFound } from '../common/http.js';
 import { audit, recordActivity } from '../common/activity.js';
@@ -144,7 +144,7 @@ export class MonitorsService {
       await q.query(`INSERT INTO monitor_targets (monitor_id, mode, fingerprint, selected_text, rendering) VALUES ($1,$2,$3,$4,$5)`, [
         id,
         input.mode,
-        input.fingerprint ? JSON.stringify(input.fingerprint) : null,
+        input.fingerprint ? toJson(input.fingerprint) : null,
         input.selectedText?.slice(0, 2000) ?? input.fingerprint?.textSample ?? null,
         input.rendering,
       ]);
@@ -206,7 +206,7 @@ export class MonitorsService {
     const limit = Math.min(Math.max(query.limit ?? 50, 1), 200);
     const offset = Math.max(query.offset ?? 0, 0);
     const total = await this.db.query<{ n: string }>(`SELECT count(*)::text AS n FROM monitors m WHERE ${where.join(' AND ')}`, params);
-    const rows = await this.db.query<MonitorRowFull>(`${SELECT_MONITOR} WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ${limit} OFFSET ${offset}`, params);
+    const rows = await this.db.query<MonitorRowFull>(`${SELECT_MONITOR} WHERE ${where.join(' AND ')} ORDER BY ${order}, m.id LIMIT ${limit} OFFSET ${offset}`, params);
     return { items: rows.map(toMonitorDto), total: Number(total[0]?.n ?? 0) };
   }
 
@@ -322,10 +322,11 @@ export class MonitorsService {
     const monitor = await this.getRow(userId, id);
     const rows = await this.db.query<{ captured_at: string | Date; data: unknown }>(
       `SELECT s.captured_at, e.data FROM monitor_snapshots s JOIN extracted_content e ON e.snapshot_id = s.id
-       WHERE s.monitor_id = $1 ORDER BY s.captured_at ASC LIMIT 500`,
+       WHERE s.monitor_id = $1 ORDER BY s.captured_at DESC LIMIT 500`,
       [id],
     );
     const points = rows
+      .reverse()
       .map((r) => {
         const data = (typeof r.data === 'string' ? JSON.parse(r.data) : r.data) as { prices?: Array<{ amount: number; currency: string | null }> };
         const p = data.prices?.[0];

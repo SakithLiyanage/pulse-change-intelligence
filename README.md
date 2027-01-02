@@ -10,7 +10,7 @@ PULSE watches a price, a deadline, a job list or a paragraph on a web page,<br>
 ignores the noise, and tells you when the meaning changes.
 
 [![CI](https://github.com/SakithLiyanage/pulse-change-intelligence/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/SakithLiyanage/pulse-change-intelligence/actions/workflows/ci.yml)
-![Node 20.11+](https://img.shields.io/badge/node-20.11%2B-6d5ae6)
+![Node 20.18+](https://img.shields.io/badge/node-20.18%2B-6d5ae6)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-6d5ae6)
 ![Chrome extension](https://img.shields.io/badge/Chrome-Manifest%20V3-6d5ae6)
 
@@ -102,7 +102,7 @@ With the Chrome extension, click the part of a page you care about, choose what 
 
 ## Quick start
 
-You need [Node.js](https://nodejs.org) 20.11 or newer. Docker, PostgreSQL and Redis are **not** required, because
+You need [Node.js](https://nodejs.org) 20.18.1 or newer. Docker, PostgreSQL and Redis are **not** required, because
 development uses an embedded PostgreSQL.
 
 ```bash

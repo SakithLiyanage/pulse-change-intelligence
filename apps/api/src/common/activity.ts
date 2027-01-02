@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Queryable } from '../database/db.js';
+import { toJson, type Queryable } from '../database/db.js';
 
 export type ActivityKind =
   | 'monitor.created'
@@ -26,7 +26,7 @@ export async function recordActivity(
     e.monitorId ?? null,
     e.kind,
     e.message.slice(0, 500),
-    JSON.stringify(e.data ?? {}),
+    toJson(e.data ?? {}),
   ]);
 }
 
@@ -42,6 +42,6 @@ export async function audit(
     e.targetId ?? null,
     e.ip ?? null,
     e.userAgent?.slice(0, 300) ?? null,
-    JSON.stringify(e.metadata ?? {}),
+    toJson(e.metadata ?? {}),
   ]);
 }

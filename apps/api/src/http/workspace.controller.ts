@@ -14,7 +14,7 @@ import {
   type CollectionDto,
   type OverviewDto,
 } from '@pulse/shared';
-import { DB, type Db } from '../database/db.js';
+import { DB, isUniqueViolation, type Db } from '../database/db.js';
 import { CONFIG, type AppConfig } from '../config.js';
 import { Public, Scope, SessionOnly } from '../auth/auth.guard.js';
 import { AppError, Auth, clientIp, notFound, ZodPipe, type AuthContext } from '../common/http.js';
@@ -34,6 +34,11 @@ const toActivity = (r: Record<string, unknown>): ActivityDto => ({
   data: json(r.data, {}),
   createdAt: new Date(r.created_at as string).toISOString(),
 });
+
+const duplicateCollection = () => new AppError(409, 'DUPLICATE', 'A collection with this name already exists.');
+const asDuplicate = (err: unknown): never => {
+  throw isUniqueViolation(err) ? duplicateCollection() : err;
+};
 
 @Controller()
 export class WorkspaceController {
@@ -143,10 +148,18 @@ export class WorkspaceController {
     if (monitorId && isUuid(monitorId)) params.push(monitorId), where.push(`monitor_id = $${params.length}`);
     if (kind && /^[a-z.]+$/.test(kind)) params.push(`${kind}%`), where.push(`kind LIKE $${params.length}`);
     if (typeof q === 'string' && q.trim()) params.push(`%${q.trim().slice(0, 200).replace(/[%_\\]/g, '\\$&')}%`), where.push(`message ILIKE $${params.length}`);
-    if (before && !Number.isNaN(Date.parse(before))) params.push(new Date(before).toISOString()), where.push(`created_at < $${params.length}`);
-    const rows = await this.db.query<Record<string, unknown>>(`SELECT * FROM activity_events WHERE ${where.join(' AND ')} ORDER BY created_at DESC LIMIT 100`, params);
-    const items = rows.map(toActivity);
-    return { items, nextCursor: items.length === 100 ? items[items.length - 1]!.createdAt : null };
+    // The cursor is "<time>_<id>": several events can share a time, and the time keeps its microseconds.
+    const [time = '', id = ''] = typeof before === 'string' ? before.split('_') : [];
+    if (/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(time) && !Number.isNaN(Date.parse(time))) {
+      params.push(time, isUuid(id) ? id : '00000000-0000-0000-0000-000000000000');
+      where.push(`(created_at, id) < ($${params.length - 1}::timestamptz, $${params.length}::uuid)`);
+    }
+    const rows = await this.db.query<Record<string, unknown>>(
+      `SELECT *, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS exact FROM activity_events WHERE ${where.join(' AND ')} ORDER BY created_at DESC, id DESC LIMIT 100`,
+      params,
+    );
+    const last = rows[99];
+    return { items: rows.map(toActivity), nextCursor: last ? `${last.exact as string}_${last.id as string}` : null };
   }
 
   /* ----------------------------------------------------------------------- collections */
@@ -166,9 +179,9 @@ export class WorkspaceController {
   @Scope('monitors:write')
   async createCollection(@Auth() auth: AuthContext, @Body(new ZodPipe(collectionSchema)) body: z.infer<typeof collectionSchema>) {
     const dup = await this.db.query(`SELECT 1 FROM collections WHERE user_id = $1 AND lower(name) = lower($2) AND deleted_at IS NULL`, [auth.userId, body.name]);
-    if (dup.length) throw new AppError(409, 'DUPLICATE', 'A collection with this name already exists.');
+    if (dup.length) throw duplicateCollection();
     const id = randomUUID();
-    await this.db.query(`INSERT INTO collections (id, user_id, name, color) VALUES ($1,$2,$3,$4)`, [id, auth.userId, body.name, body.color]);
+    await this.db.query(`INSERT INTO collections (id, user_id, name, color) VALUES ($1,$2,$3,$4)`, [id, auth.userId, body.name, body.color]).catch(asDuplicate);
     return { id, name: body.name, color: body.color, monitorCount: 0, createdAt: new Date().toISOString() };
   }
 
@@ -179,7 +192,7 @@ export class WorkspaceController {
     const rows = await this.db.query(
       `UPDATE collections SET name = COALESCE($3, name), color = COALESCE($4, color), updated_at = now() WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL RETURNING id`,
       [id, auth.userId, body.name ?? null, body.color ?? null],
-    );
+    ).catch(asDuplicate);
     if (!rows.length) throw notFound('Collection');
     return { ok: true };
   }
@@ -291,16 +304,22 @@ export class WorkspaceController {
       exportedAt: new Date().toISOString(),
       user: (await q(`SELECT id, email, display_name, created_at FROM users WHERE id = $1`))[0],
       settings: (await q(`SELECT interests, onboarding_completed_at FROM user_settings WHERE user_id = $1`))[0],
-      notificationPreferences: (await q(`SELECT in_app, browser, email, min_level, quiet_start_hour, quiet_end_hour, timezone FROM notification_preferences WHERE user_id = $1`))[0],
+      notificationPreferences: (await q(`SELECT in_app, browser, email, min_level, quiet_start_hour, quiet_end_hour, timezone, digest, digest_hour, digest_weekday FROM notification_preferences WHERE user_id = $1`))[0],
       monitors: await q(
-        `SELECT m.id, m.name, m.url, m.type, m.status, m.sensitivity, m.importance, m.instructions, m.created_at, t.mode, t.fingerprint, t.selected_text, s.interval_minutes, r.ignore_selectors, r.notify_min_level
+        `SELECT m.id, m.name, m.url, m.type, m.status, m.sensitivity, m.importance, m.instructions, m.created_at, t.mode, t.fingerprint, t.selected_text, s.interval_minutes, r.ignore_selectors, r.notify_min_level, r.keywords, r.ignore_keywords, t.rendering
          FROM monitors m JOIN monitor_targets t ON t.monitor_id = m.id JOIN monitor_schedules s ON s.monitor_id = m.id JOIN monitor_rules r ON r.monitor_id = m.id
          WHERE m.user_id = $1 AND m.deleted_at IS NULL`,
       ),
       snapshots: await q(`SELECT s.id, s.monitor_id, s.captured_at, s.final_url, e.text FROM monitor_snapshots s JOIN extracted_content e ON e.snapshot_id = s.id JOIN monitors m ON m.id = s.monitor_id WHERE m.user_id = $1 ORDER BY s.captured_at`),
       changes: await q(`SELECT c.*, e.summary, e.facts, e.inferences FROM detected_changes c LEFT JOIN change_explanations e ON e.change_id = c.id WHERE c.user_id = $1`),
       feedback: await q(`SELECT change_id, verdict, note, created_at FROM change_feedback WHERE user_id = $1`),
-      collections: await q(`SELECT id, name, color, created_at FROM collections WHERE user_id = $1 AND deleted_at IS NULL`),
+      collections: await q(
+        `SELECT c.id, c.name, c.color, c.created_at, COALESCE((SELECT json_agg(cm.monitor_id) FROM collection_monitors cm WHERE cm.collection_id = c.id), '[]'::json) AS monitor_ids
+         FROM collections c WHERE c.user_id = $1 AND c.deleted_at IS NULL`,
+      ),
+      // Without signing secrets. Slack and Discord addresses are secrets themselves, so only their host is included.
+      webhooks: await q(`SELECT id, name, CASE WHEN format = 'json' THEN url ELSE split_part(url, '/', 3) END AS url, format, min_level, enabled, created_at FROM webhooks WHERE user_id = $1`),
+      summaries: await q(`SELECT period_start, period_end, content, created_at FROM digests WHERE user_id = $1 ORDER BY created_at`),
       notifications: await q(`SELECT id, title, body, importance_level, created_at, read_at FROM notifications WHERE user_id = $1`),
       activity: await q(`SELECT kind, message, created_at FROM activity_events WHERE user_id = $1 ORDER BY created_at`),
     };

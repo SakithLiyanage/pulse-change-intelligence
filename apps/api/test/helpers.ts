@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { INestApplication } from '@nestjs/common';
@@ -21,10 +22,29 @@ export interface Harness {
   close(): Promise<void>;
 }
 
-/** Real app + real SQL (in-memory PGlite). Background loops are off; tests drive the pipeline. */
+/**
+ * A fresh database: in-memory PGlite, or one of its own on the PostgreSQL server at TEST_DATABASE_URL, whose user must
+ * be allowed to create databases. It is dropped again on close.
+ */
+export async function testDb(): Promise<Db & { url?: string }> {
+  const server = process.env.TEST_DATABASE_URL;
+  if (!server) return createDb({ inMemory: true });
+  const name = `pulse_test_${randomUUID().replaceAll('-', '')}`;
+  const onServer = async (sql: string) => {
+    const admin = await createDb({ url: server });
+    await admin.query(sql).finally(() => admin.close());
+  };
+  await onServer(`CREATE DATABASE ${name}`);
+  const url = new URL(server);
+  url.pathname = `/${name}`;
+  const db = await createDb({ url: url.href });
+  return { ...db, url: url.href, close: async () => (await db.close(), await onServer(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`)) };
+}
+
+/** Real app + real SQL. Background loops are off; tests drive the pipeline. */
 export async function createHarness(env: Partial<Record<keyof AppConfig, string>> = {}, email?: EmailSender): Promise<Harness> {
   const config = loadConfig({ NODE_ENV: 'test', PULSE_ROLE: 'api', WEB_ORIGIN: ORIGIN, FETCH_PER_HOST_DELAY_MS: '0', ALLOW_PRIVATE_NETWORK_TARGETS: 'true', BROWSER_SANDBOX: process.env.BROWSER_SANDBOX ?? 'true', ...env } as NodeJS.ProcessEnv);
-  const db = await createDb({ inMemory: true });
+  const db = await testDb();
   await migrate(db);
   const blobs = new MemoryBlobStore();
   const app = await createApp({ config, db, blobs, email });

@@ -26,7 +26,7 @@ const fmtDate = (iso: unknown) => {
   return d.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
 };
 
-const clip = (s: string | null, n = 240) => (s && s.length > n ? `${s.slice(0, n - 1)}…` : s);
+const clip = (s: string | null, n = 240) => (s && s.length > n ? `${s.slice(0, n - 1).replace(/[\uD800-\uDBFF]$/, '')}…` : s);
 
 /** The sentence around a value, unless the value is all there is. */
 const sentence = (s: unknown, value: string) => (typeof s === 'string' && s.replace(/[^\p{L}\p{N}]+/gu, ' ').trim().toLowerCase() !== value.toLowerCase() ? s : null);
@@ -43,11 +43,13 @@ export function explainChange(change: DetectedChange, monitorName?: string): Exp
 
   switch (change.category) {
     case 'price_change': {
-      const dir = d.direction === 'decrease' ? 'dropped' : 'increased';
-      summary = `Price ${dir} from ${fmtMoney(d.from, d.currency)} to ${fmtMoney(d.to, d.currency)}${d.percent !== null && d.percent !== undefined ? ` (${Number(d.percent) > 0 ? '+' : ''}${d.percent}%)` : ''}${where}.`;
+      const dir = d.currencyChanged ? 'changed' : d.direction === 'decrease' ? 'dropped' : 'increased';
+      summary = `Price ${dir} from ${fmtMoney(d.from, d.fromCurrency ?? d.currency)} to ${fmtMoney(d.to, d.currency)}${d.percent !== null && d.percent !== undefined ? ` (${Number(d.percent) > 0 ? '+' : ''}${d.percent}%)` : ''}${where}.`;
       facts.push(`Previous price: ${String(change.before)}.`, `New price: ${String(change.after)}.`);
       if (d.currencyChanged) facts.push('The currency shown also changed.');
-      if (d.direction === 'decrease') {
+      if (d.currencyChanged) {
+        action = 'Check which currency you would pay in.';
+      } else if (d.direction === 'decrease') {
         inferences.push('This may be a discount or a temporary promotion.');
         action = 'Review the offer if you were waiting for a lower price.';
       } else {

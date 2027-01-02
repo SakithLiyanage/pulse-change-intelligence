@@ -2,13 +2,13 @@
  * The monitoring pipeline for one check:
  *   acquire → extract/normalize → snapshot → compare → classify/score → explain → notify → history.
  *
- * Idempotency: changes are keyed by (monitor, dedupe_key) where the key is derived from the two
- * previous snapshot, the new content hash and the change itself, and notifications are keyed by change id, so a retried or
- * duplicated job can never produce duplicate changes or alerts.
+ * Idempotency: changes are keyed by (monitor, dedupe_key) where the key is derived from the
+ * previous snapshot, the new content hash and the change itself, and notifications are keyed by change id, so a retried
+ * or duplicated job can never produce duplicate changes or alerts.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { PulseEngine, PulseEngineError, type DetectedChange, type ExtractedContent, type TargetFingerprint } from '@pulse/change-engine';
-import type { Db } from '../database/db.js';
+import { levelFor, PulseEngine, PulseEngineError, type DetectedChange, type ExtractedContent, type TargetFingerprint } from '@pulse/change-engine';
+import { toJson, type Db } from '../database/db.js';
 import { FetchError } from './acquisition/safe-fetch.js';
 import type { Acquired, Acquirer, Rendering } from './acquisition/acquirer.js';
 import type { BlobStore } from './blob-store.js';
@@ -41,6 +41,16 @@ interface MonitorRow {
   ignore_keywords: string[];
 }
 
+/** How a snapshot was read, kept with it: two snapshots that were read differently cannot simply be compared. */
+interface ReadAs {
+  rendered?: boolean;
+  ignoreSelectors?: string[];
+}
+type Read = (html: string, baseUrl: string, referenceDate: Date) => ExtractedContent;
+
+/** The AI rewrites the most important explanations of a check. The rest keep the built-in wording. */
+export const MAX_AI_EXPLANATIONS = 5;
+
 export interface CheckOutcome {
   status: 'baseline' | 'unchanged' | 'changed' | 'failed' | 'skipped';
   changeIds: string[];
@@ -72,6 +82,12 @@ export class CheckProcessor {
 
     const runId = randomUUID();
     const started = Date.now();
+    // A worker that died mid-check never closed its run.
+    await this.db.query(
+      `UPDATE monitor_check_runs SET status = 'failed', finished_at = now(), error_code = 'INTERRUPTED', error_message = 'The check was interrupted.'
+       WHERE monitor_id = $1 AND status = 'running' AND started_at < now() - interval '15 minutes'`,
+      [monitor.id],
+    );
     await this.db.query(`INSERT INTO monitor_check_runs (id, monitor_id, job_id, attempt, status) VALUES ($1,$2,$3,$4,'running')`, [
       runId,
       monitor.id,
@@ -87,13 +103,14 @@ export class CheckProcessor {
       // 2. Extract & normalize
       const now = new Date();
       const engine = this.engineFor(monitor);
-      const extract = () =>
-        engine.extract(acquired.html, {
+      const read: Read = (html, baseUrl, referenceDate) =>
+        engine.extract(html, {
           target: monitor.mode === 'element' ? (monitor.fingerprint ?? undefined) : undefined,
           ignoreSelectors: monitor.ignore_selectors,
-          baseUrl: acquired.finalUrl,
-          referenceDate: now,
+          baseUrl,
+          referenceDate,
         });
+      const extract = () => read(acquired.html, acquired.finalUrl, now);
       let extracted = extract();
       if (monitor.mode === 'element' && !extracted.locate.found && monitor.rendering === 'auto' && !acquired.rendered) {
         // The element may only exist after scripts run. Without a usable browser this stays "not found".
@@ -112,8 +129,13 @@ export class CheckProcessor {
         return await this.fail(monitor, runId, started, 'TARGET_NOT_FOUND', 'The selected element could not be found on the page. The page may have been redesigned – re-select it from the extension.', null, false);
       }
 
-      const previous = monitor.current_snapshot_id ? await this.loadExtracted(monitor.current_snapshot_id) : null;
-      if (previous && isIdentical(previous.content, extracted)) {
+      if (monitor.mode === 'full_page' && !extracted.text) {
+        // Comparing this would report everything as removed. It is nearly always a problem of the website.
+        throw new FetchError('EMPTY_PAGE', 'The page has no text that PULSE can read.', true, acquired.status);
+      }
+
+      const previous = monitor.current_snapshot_id ? await this.loadPrevious(monitor, monitor.current_snapshot_id, acquired.rendered, read) : null;
+      if (previous && !previous.reread && isIdentical(previous.content, extracted)) {
         // Nothing to compare or store: keep pointing at the existing snapshot so storage grows with changes, not checks.
         return await this.unchanged(monitor, runId, started, previous.snapshotId, acquired, previous.content.text !== extracted.text ? ['Only volatile tokens changed.'] : []);
       }
@@ -138,14 +160,15 @@ export class CheckProcessor {
           extracted.structureHash,
           // Stored whole: the next check compares against this, so anything cut here would look like new content.
           // FETCH_MAX_BYTES bounds its size.
-          JSON.stringify(data),
+          toJson({ ...data, rendered: acquired.rendered, ignoreSelectors: monitor.ignore_selectors } satisfies ReadAs & typeof data),
         ]);
       });
 
       // 4. Baseline
       if (!previous) {
         await this.finish(monitor, runId, started, 'baseline', snapshotId, acquired.status, acquired.bytes, 0, false);
-        await recordActivity(this.db, { userId: monitor.user_id, monitorId: monitor.id, kind: 'check.baseline', message: `Captured the first snapshot of "${monitor.name}".` });
+        const message = monitor.current_snapshot_id ? `Captured a new first snapshot of "${monitor.name}", because the page is now read differently.` : `Captured the first snapshot of "${monitor.name}".`;
+        await recordActivity(this.db, { userId: monitor.user_id, monitorId: monitor.id, kind: 'check.baseline', message });
         return { status: 'baseline', changeIds: [] };
       }
 
@@ -157,15 +180,15 @@ export class CheckProcessor {
       });
       const relevant = result.changes.filter((c) => matchesKeywords(c, monitor.keywords, monitor.ignore_keywords));
       if (relevant.length < result.changes.length) result.ignored.push(`${result.changes.length - relevant.length} change(s) did not match your keywords.`);
-      const adjusted = await this.applyFeedback(monitor, relevant);
+      const adjusted = (await this.applyFeedback(monitor, relevant)).sort((a, b) => b.importance.score - a.importance.score);
 
       if (adjusted.length === 0) return await this.unchanged(monitor, runId, started, snapshotId, acquired, result.ignored);
 
       // 6. Persist changes and notify *before* moving the monitor to the new snapshot. Both are idempotent,
       //    so if anything fails here the retry compares the same pair again and no alert is lost or repeated.
       const changeIds: string[] = [];
-      for (const change of adjusted) {
-        changeIds.push(await this.persistChange(monitor, runId, previous.snapshotId, snapshotId, extracted.contentHash, change, result.textDiff));
+      for (const [i, change] of adjusted.entries()) {
+        changeIds.push(await this.persistChange(monitor, runId, previous.snapshotId, snapshotId, extracted.contentHash, change, result.textDiff, i < MAX_AI_EXPLANATIONS));
       }
       await this.notifier.notifyChanges(monitor.user_id, monitor.id, monitor.notify_min_level, changeIds);
 
@@ -202,17 +225,17 @@ export class CheckProcessor {
   }
 
   /**
-   * Learn from feedback: if the user marked this category on this monitor as not important or a
-   * false positive at least twice (and never as important since), lower its importance.
+   * Learn from feedback: if the user marked at least two changes of this category on this monitor as not important or
+   * a false positive, and none as important, lower its importance. Likewise the other way round.
+   * A change counts once, with its latest answer.
    */
   private async applyFeedback(monitor: MonitorRow, changes: DetectedChange[]): Promise<DetectedChange[]> {
     if (!changes.length) return changes;
     const rows = await this.db.query<{ category: string; negative: string; positive: string }>(
-      `SELECT f.category,
-              count(*) FILTER (WHERE f.verdict IN ('not_important','false_positive'))::text AS negative,
-              count(*) FILTER (WHERE f.verdict = 'important')::text AS positive
-       FROM change_feedback f JOIN detected_changes c ON c.id = f.change_id
-       WHERE c.monitor_id = $1 GROUP BY f.category`,
+      `SELECT category,
+              count(*) FILTER (WHERE status IN ('not_important','false_positive'))::text AS negative,
+              count(*) FILTER (WHERE status = 'important')::text AS positive
+       FROM detected_changes WHERE monitor_id = $1 GROUP BY category`,
       [monitor.id],
     );
     const stats = new Map(rows.map((r) => [r.category, { neg: Number(r.negative), pos: Number(r.positive) }]));
@@ -224,14 +247,14 @@ export class CheckProcessor {
           ...c,
           importance: {
             score,
-            level: score >= 80 ? 'critical' : score >= 60 ? 'high' : score >= 40 ? 'medium' : score >= 20 ? 'low' : 'informational',
+            level: levelFor(score),
             factors: [...c.importance.factors, `lowered: you marked ${s.neg} similar changes as not important`],
           },
         };
       }
       if (s && s.pos >= 2 && s.neg === 0) {
         const score = Math.min(100, Math.round(c.importance.score * 1.2));
-        return { ...c, importance: { ...c.importance, score, factors: [...c.importance.factors, 'raised: you marked similar changes as important'] } };
+        return { ...c, importance: { score, level: levelFor(score), factors: [...c.importance.factors, 'raised: you marked similar changes as important'] } };
       }
       return c;
     });
@@ -245,6 +268,7 @@ export class CheckProcessor {
     currHash: string,
     change: DetectedChange,
     textDiff: unknown,
+    useAi: boolean,
   ): Promise<string> {
     // Keyed by the previous *snapshot*, not its content: a retry reuses the snapshot and is de-duplicated,
     // while a value that flips back and forth is a new change every time.
@@ -262,9 +286,9 @@ export class CheckProcessor {
            ON CONFLICT (monitor_id, dedupe_key) DO NOTHING RETURNING id`,
           [
             id, monitor.id, monitor.user_id, runId, prevSnapshotId, currSnapshotId, dedupeKey, change.category,
-            change.before?.slice(0, 5000) ?? null, change.after?.slice(0, 5000) ?? null, JSON.stringify(change.details), change.confidence,
-            change.importance.score, change.importance.level, JSON.stringify(change.importance.factors), change.source,
-            JSON.stringify(trimDiff(textDiff)),
+            change.before?.slice(0, 5000) ?? null, change.after?.slice(0, 5000) ?? null, toJson(change.details), change.confidence,
+            change.importance.score, change.importance.level, toJson(change.importance.factors), change.source,
+            toJson(trimDiff(textDiff)),
           ],
         );
         if (!rows[0]) {
@@ -274,18 +298,18 @@ export class CheckProcessor {
         await q.query(
           `INSERT INTO change_explanations (id, change_id, generator, summary, previous, current, facts, inferences, suggested_action)
            VALUES ($1,$2,'template',$3,$4,$5,$6,$7,$8)`,
-          [randomUUID(), id, template.summary, template.previous, template.current, JSON.stringify(template.facts), JSON.stringify(template.inferences), template.suggestedAction],
+          [randomUUID(), id, template.summary, template.previous, template.current, toJson(template.facts), toJson(template.inferences), template.suggestedAction],
         );
         return { id, created: true };
       })
       .then(async ({ id: inserted, created }) => {
-        if (created && this.ai.enabled) {
+        if (created && useAi && this.ai.enabled) {
           // AI prose is best-effort and never blocks the deterministic result that is already saved.
           const ai = await this.ai.explain(change, template, { userId: monitor.user_id, changeId: inserted, monitorName: monitor.name, instructions: monitor.instructions });
           if (ai.generator === 'ai') {
             await this.db.query(
               `UPDATE change_explanations SET generator = 'ai', model = $2, prompt_version = $3, summary = $4, inferences = $5, suggested_action = $6, updated_at = now() WHERE change_id = $1`,
-              [inserted, ai.model ?? null, ai.promptVersion ?? null, ai.summary, JSON.stringify(ai.inferences), ai.suggestedAction],
+              [inserted, ai.model ?? null, ai.promptVersion ?? null, ai.summary, toJson(ai.inferences), ai.suggestedAction],
             );
           }
         }
@@ -353,11 +377,25 @@ export class CheckProcessor {
     return row;
   }
 
-  private async loadExtracted(snapshotId: string): Promise<{ snapshotId: string; content: ExtractedContent } | null> {
-    const rows = await this.db.query<{ text: string; data: unknown }>(`SELECT text, data FROM extracted_content WHERE snapshot_id = $1`, [snapshotId]);
-    const row = rows[0];
+  /**
+   * The snapshot to compare with. Null when there is none, or none that can be compared: a page loaded with and without
+   * its scripts differs in ways nobody edited. When only the skipped parts were changed in the settings, the stored
+   * HTML is read again with the new ones, so they do not show up as removed or added. `reread` then asks for a new snapshot, as the stored text is out of date.
+   */
+  private async loadPrevious(monitor: MonitorRow, snapshotId: string, rendered: boolean, read: Read): Promise<{ snapshotId: string; content: ExtractedContent; reread?: boolean } | null> {
+    const [row] = await this.db.query<{ text: string; data: unknown; storage_key: string; final_url: string; captured_at: string | Date }>(
+      `SELECT e.text, e.data, s.storage_key, s.final_url, s.captured_at FROM extracted_content e JOIN monitor_snapshots s ON s.id = e.snapshot_id WHERE e.snapshot_id = $1`,
+      [snapshotId],
+    );
     if (!row) return null;
-    const data = (typeof row.data === 'string' ? JSON.parse(row.data) : row.data) as Omit<ExtractedContent, 'text'>;
+    const { rendered: wasRendered, ignoreSelectors, ...data } = (typeof row.data === 'string' ? JSON.parse(row.data) : row.data) as Omit<ExtractedContent, 'text'> & ReadAs;
+    if (wasRendered !== undefined && wasRendered !== rendered) return null;
+    if (ignoreSelectors && JSON.stringify(ignoreSelectors) !== JSON.stringify(monitor.ignore_selectors)) {
+      const html = await this.blobs.get(row.storage_key);
+      if (!html) return null;
+      const content = read(html.toString('utf8'), row.final_url, new Date(row.captured_at));
+      return content.locate.found && content.text ? { snapshotId, content, reread: true } : null;
+    }
     return { snapshotId, content: { ...data, text: row.text } };
   }
 }

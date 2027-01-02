@@ -27,6 +27,7 @@ export class FetchError extends Error {
       | 'NETWORK'
       | 'HTTP_ERROR'
       | 'AUTH_REQUIRED'
+      | 'EMPTY_PAGE'
       | 'UNSUPPORTED_CONTENT'
       | 'ROBOTS_DISALLOWED'
       | 'RENDER_FAILED'
@@ -86,7 +87,7 @@ for (const [a, p] of [
   ['203.0.113.0', 24],
 ] as const) PRIVATE.addSubnet(a, p, 'ipv4');
 for (const [a, p] of [
-  ['::1', 128], ['fc00::', 7], ['2001:db8::', 32], ['100::', 64], ['2001::', 32], ['2002::', 16], ['64:ff9b::', 96], ['64:ff9b:1::', 48],
+  ['::', 96] /* loopback and IPv4-compatible */, ['fc00::', 7], ['2001:db8::', 32], ['100::', 64], ['2001::', 32], ['2002::', 16], ['64:ff9b::', 96], ['64:ff9b:1::', 48],
 ] as const) PRIVATE.addSubnet(a, p, 'ipv6');
 
 /** Extract an embedded IPv4 address from IPv4-mapped / compatible IPv6 (::ffff:a.b.c.d, ::ffff:7f00:1). */
@@ -281,6 +282,8 @@ function readCapped(stream: Readable, encoding: string | null, maxBytes: number,
       clearTimeout(timer);
       resolve(Buffer.concat(chunks));
     });
+    // A connection that drops mid-download does not reach the decompressor, which would wait for more until the timeout.
+    if (source !== stream) stream.on('error', (e) => fail(new FetchError('NETWORK', `Failed while reading the page: ${e.message}`, true)));
     source.on('error', (e) => fail(e instanceof FetchError ? e : new FetchError('NETWORK', `Failed while reading the page: ${e.message}`, true)));
   });
 }

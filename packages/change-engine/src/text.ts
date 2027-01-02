@@ -118,9 +118,14 @@ export function hashString(str: string, seed = 0): string {
   return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(14, '0');
 }
 
+const isLowSurrogate = (text: string, i: number) => i > 0 && i < text.length && /[\uDC00-\uDFFF]/.test(text[i]!);
+
 /** A window of text around [start, end). */
 export function contextWindow(text: string, start: number, end: number, radius = 60): string {
-  const s = Math.max(0, start - radius);
-  const e = Math.min(text.length, end + radius);
+  let s = Math.max(0, start - radius);
+  let e = Math.min(text.length, end + radius);
+  // Never cut an emoji in half: a lone surrogate is not valid text and cannot be stored as JSON.
+  if (isLowSurrogate(text, s)) s--;
+  if (isLowSurrogate(text, e)) e++;
   return text.slice(s, e).replace(/\s+/g, ' ').trim();
 }

@@ -243,6 +243,36 @@ test('from picking an element to a browser notification', { timeout: 180_000 }, 
     await page.locator('.monitor .name a').waitFor();
   });
 
+  await t.test('a long list can be paged to its end, and a page that no longer exists leads back', async () => {
+    const [change] = (await get('/changes')).items;
+    const TOTAL = 230;
+    await page.route(/\/api\/v1\/changes\?/, (route) => {
+      const q = new URL(route.request().url()).searchParams;
+      const from = Number(q.get('offset') ?? 0);
+      const n = Math.max(0, Math.min(Number(q.get('limit')), TOTAL - from));
+      const items = Array.from({ length: n }, (_, i) => ({ ...change, id: crypto.randomUUID(), monitorName: `Page ${from + i + 1}` }));
+      return route.fulfill({ json: { items, total: TOTAL, counts: { new: TOTAL } } });
+    });
+    await page.goto(`${APP}/app/changes`);
+    const pages = page.getByRole('navigation', { name: 'Pages' });
+    for (const range of ['1 to 50', '51 to 100', '101 to 150', '151 to 200', '201 to 230']) {
+      await pages.getByText(`${range} of 230`).waitFor();
+      if (range !== '201 to 230') await pages.getByRole('button', { name: 'Next' }).click();
+    }
+    await page.locator('.change', { hasText: 'Page 230' }).waitFor();
+    assert.ok(await pages.getByRole('button', { name: 'Next' }).isDisabled());
+    await page.goto(`${APP}/app/changes?page=99`);
+    await pages.getByText('201 to 230 of 230').waitFor();
+    await page.goto(`${APP}/app/changes?page=abc`);
+    await pages.getByText('1 to 50 of 230').waitFor();
+    await page.waitForTimeout(1500); // let the entrance animation finish
+    await shot(page, '11-pages');
+    await pages.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(500);
+    await shot(page, '12-pager');
+    await page.unroute(/\/api\/v1\/changes\?/);
+  });
+
   await t.test('email confirmation and password reset work through the emailed links', async () => {
     const link = (path) => until(`the ${path} email`, async () => [...log.matchAll(new RegExp(`${APP}/${path}#token=[\\w-]+`, 'g'))].at(-1)?.[0]);
     await page.goto(await link('verify-email'));

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Icon } from './icons';
+import { Button } from './ui';
 
 /** Filters live in the address, so a filtered list can be bookmarked, shared and restored with Back. */
 export function useFilters(...keys: string[]) {
@@ -19,6 +20,38 @@ export function useFilters(...keys: string[]) {
   return { params, get, set, clear, active: keys.some(get) };
 }
 type Filters = ReturnType<typeof useFilters>;
+
+const PAGE_SIZE = 50;
+
+/** The filters as a request for one page of results, and the page number, which also lives in the address. */
+export function pageOf(f: Filters) {
+  const n = Number(f.get('page'));
+  const page = Number.isSafeInteger(n) && n > 0 ? n : 0;
+  const query = new URLSearchParams(f.params);
+  query.delete('page');
+  query.set('limit', String(PAGE_SIZE));
+  query.set('offset', String(page * PAGE_SIZE));
+  return { page, query };
+}
+
+/** Render it for an empty page too: when the last items of the last page are gone, it goes back to one that has some. */
+export function Pager({ filters: f, total }: { filters: Filters; total: number }) {
+  const { page } = pageOf(f);
+  const last = Math.max(0, Math.ceil(total / PAGE_SIZE) - 1);
+  const go = (n: number) => f.set('page', n ? String(n) : '');
+  useEffect(() => {
+    if (page > last) go(last);
+  });
+  if (total <= PAGE_SIZE || page > last) return null;
+  const turn = (n: number) => (go(n), window.scrollTo({ top: 0 }));
+  return (
+    <nav className="row end" aria-label="Pages">
+      <span className="muted">{page * PAGE_SIZE + 1} to {Math.min(total, (page + 1) * PAGE_SIZE)} of {total}</span>
+      <Button disabled={page === 0} onClick={() => turn(page - 1)}>Previous</Button>
+      <Button disabled={page === last} onClick={() => turn(page + 1)}>Next</Button>
+    </nav>
+  );
+}
 
 export function SearchBox({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
   const [text, setText] = useState(value);

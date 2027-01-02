@@ -61,6 +61,16 @@ export const Auth = createParamDecorator((_data: unknown, ctx: ExecutionContext)
 
 const log = new Logger('http');
 
+/** Errors raised below the controllers (body parser, database) that the request itself caused. */
+function clientError(err: unknown): { status: number; code: string; message: string } | null {
+  const e = err as { type?: string; status?: number; code?: string } | null;
+  if (e?.type === 'entity.too.large') return { status: 413, code: 'TOO_LARGE', message: 'The request is too large.' };
+  if (e?.type && e.status && e.status >= 400 && e.status < 500) return { status: 400, code: 'BAD_REQUEST', message: 'The request body could not be read as JSON.' };
+  // 22021 and 22P05: text PostgreSQL cannot store, such as a NUL character.
+  if (e?.code === '22021' || e?.code === '22P05') return { status: 400, code: 'BAD_REQUEST', message: 'The request contains characters that cannot be stored.' };
+  return null;
+}
+
 @Catch()
 export class ErrorFilter implements ExceptionFilter {
   catch(exception: unknown, host: ArgumentsHost) {
@@ -69,10 +79,13 @@ export class ErrorFilter implements ExceptionFilter {
     if (exception instanceof HttpException) {
       const status = exception.getStatus();
       const body = exception.getResponse();
-      if (typeof body === 'object' && body && 'error' in body) return res.status(status).json(body);
+      // The framework's own errors also have an "error" field, but a plain string.
+      if (typeof body === 'object' && body && typeof (body as { error?: unknown }).error === 'object') return res.status(status).json(body);
       const message = typeof body === 'string' ? body : ((body as { message?: string }).message ?? exception.message);
-      return res.status(status).json({ error: { code: status === 404 ? 'NOT_FOUND' : 'HTTP_ERROR', message: String(message) } });
+      return res.status(status).json({ error: { code: status === 404 ? 'NOT_FOUND' : status === 400 ? 'BAD_REQUEST' : status === 413 ? 'TOO_LARGE' : 'HTTP_ERROR', message: String(message) } });
     }
+    const known = clientError(exception);
+    if (known) return res.status(known.status).json({ error: { code: known.code, message: known.message } });
     log.error('unhandled error', { path: req.path, method: req.method, err: (exception as Error)?.stack ?? String(exception) });
     return res.status(500).json({ error: { code: 'INTERNAL', message: 'Something went wrong.' } });
   }

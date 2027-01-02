@@ -17,8 +17,10 @@ production, so sign-in does not work over plain HTTP. The database and worker pu
 
 - **Email:** set `EMAIL_TRANSPORT=smtp`, `SMTP_URL` and `EMAIL_FROM`. Without it, password reset, address confirmation and
   email alerts are unavailable, and the dashboard says so.
+- **AI explanations:** set `AI_BASE_URL` and `AI_MODEL`, and `AI_API_KEY` if the endpoint needs one.
 - **JavaScript pages** are off in Docker by default. They load untrusted sites in Chromium, whose sandbox needs user
   namespaces that Docker's default seccomp profile blocks. Set `BROWSER_RENDERING=true` and give the worker a seccomp
   profile that allows them. `BROWSER_SANDBOX=false` also works, but then only the container isolates a hostile page.
 
-These files were written on a machine without Docker, so the image and compose file have not been run yet. CI builds the image.
+These files were written on a machine without Docker, so the image and compose file have not been run
+yet. The same setup without Docker (production mode, PostgreSQL 16, separate API and worker) has. CI builds the image.

@@ -66,6 +66,9 @@ export class HttpAcquirer implements Acquirer {
 
     let text = decode(res.body, type);
     if (isText) text = `<!doctype html><html><body><pre>${escapeHtml(text)}</pre></body></html>`;
+    if (isHtml && res.redirects.length && !SIGN_IN_PATH.test(target.pathname) && isSignInPage(res.finalUrl, text)) {
+      throw new FetchError('AUTH_REQUIRED', 'The website sent PULSE to a sign-in page instead of this page.', false, res.status);
+    }
     const base = { finalUrl: res.finalUrl, status: res.status, contentType: res.contentType };
     if (!isText && (rendering === 'always' || (rendering === 'auto' && this.renderer && needsRendering(text)))) {
       if (!this.renderer) throw new FetchError('RENDER_UNAVAILABLE', 'Browser rendering is turned off on this server.');
@@ -108,7 +111,7 @@ export class HttpAcquirer implements Acquirer {
 
 /** Minimal RFC 9309 robots.txt matcher (groups, Allow/Disallow, * and $ wildcards, longest match wins). */
 export class RobotsRules {
-  private constructor(private readonly rules: Array<{ allow: boolean; pattern: RegExp; length: number }>) {}
+  private constructor(private readonly rules: Array<{ allow: boolean; matches: (path: string) => boolean; length: number }>) {}
 
   static allowAll() {
     return new RobotsRules([]);
@@ -137,25 +140,48 @@ export class RobotsRules {
         lastWasAgent = false;
       } else lastWasAgent = false;
     }
-    const specific = groups.filter((g) => g.agents.some((a) => a !== '*' && agent.toLowerCase().includes(a)));
+    const specific = groups.filter((g) => g.agents.some((a) => a && a !== '*' && agent.toLowerCase().includes(a)));
     const chosen = specific.length ? specific : groups.filter((g) => g.agents.includes('*'));
-    const rules = chosen.flatMap((g) => g.rules).map((r) => ({ allow: r.allow, pattern: robotsPattern(r.path), length: r.path.length }));
+    const rules = chosen.flatMap((g) => g.rules).map((r) => ({ allow: r.allow, matches: robotsMatcher(r.path), length: r.path.length }));
     return new RobotsRules(rules);
   }
 
   isAllowed(path: string): boolean {
     let best: { allow: boolean; length: number } | null = null;
     for (const r of this.rules) {
-      if (r.pattern.test(path) && (!best || r.length > best.length || (r.length === best.length && r.allow))) best = r;
+      if (r.matches(path) && (!best || r.length > best.length || (r.length === best.length && r.allow))) best = r;
     }
     return best ? best.allow : true;
   }
 }
 
-function robotsPattern(path: string): RegExp {
-  const anchored = path.endsWith('$');
-  const body = (anchored ? path.slice(0, -1) : path).split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*');
-  return new RegExp(`^${body}${anchored ? '$' : ''}`);
+/**
+ * Matches literally between the wildcards, left to right. A regular expression built from a rule with many wildcards
+ * could take practically forever, and the rules come from the website.
+ */
+function robotsMatcher(rule: string): (path: string) => boolean {
+  const anchored = rule.endsWith('$');
+  const [start = '', ...parts] = (anchored ? rule.slice(0, -1) : rule).split('*');
+  const end = anchored ? parts.pop() : undefined;
+  return (path) => {
+    if (!path.startsWith(start)) return false;
+    if (anchored && end === undefined) return path === start;
+    let at = start.length;
+    for (const part of parts) {
+      const found = path.indexOf(part, at);
+      if (found < 0) return false;
+      at = found + part.length;
+    }
+    return end === undefined || (path.length - end.length >= at && path.endsWith(end));
+  };
+}
+
+const SIGN_IN_PATH = /(?:^|[/._-])(?:log-?in|log-?on|sign-?in|sso|auth(?:enticate|entication|orize)?)(?:$|[/._-])/i;
+
+/** A page whose address and content both say "sign in first". */
+function isSignInPage(url: string, html: string): boolean {
+  const { pathname, hostname } = new URL(url);
+  return (SIGN_IN_PATH.test(pathname) || /^(?:login|signin|sso|auth|accounts?|id)\./i.test(hostname)) && /<input\b[^>]*\btype\s*=\s*["']?password\b/i.test(html);
 }
 
 function decode(body: Buffer, contentType: string): string {

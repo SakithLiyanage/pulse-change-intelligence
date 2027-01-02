@@ -160,7 +160,7 @@ describe('units', () => {
   });
   it('quiet hours spanning midnight hold alerts until morning', () => {
     const prefs = { quiet_start_hour: 22, quiet_end_hour: 7, timezone: 'Asia/Colombo' };
-    expect(quietHoursRelease(new Date('2026-12-26T18:00:00Z'), prefs).toISOString()).toBe('2026-12-27T02:00:00.000Z');
+    expect(quietHoursRelease(new Date('2026-12-26T18:00:00Z'), prefs).toISOString()).toBe('2026-12-27T01:30:00.000Z');
     const noon = new Date('2026-12-26T06:30:00Z');
     expect(quietHoursRelease(noon, prefs)).toEqual(noon);
   });

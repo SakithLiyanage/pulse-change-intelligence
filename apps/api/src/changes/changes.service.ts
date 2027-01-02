@@ -91,7 +91,7 @@ export class ChangesService {
     if (q.status) add('c.status = ?', q.status);
     const limit = Math.min(Math.max(q.limit ?? 50, 1), 200);
     const offset = Math.max(q.offset ?? 0, 0);
-    const rows = await this.db.query<Record<string, unknown>>(`${SELECT} WHERE ${where.join(' AND ')} ORDER BY ${q.sort === 'importance' ? 'c.importance_score DESC, c.detected_at DESC' : 'c.detected_at DESC, c.importance_score DESC'} LIMIT ${limit} OFFSET ${offset}`, params);
+    const rows = await this.db.query<Record<string, unknown>>(`${SELECT} WHERE ${where.join(' AND ')} ORDER BY ${q.sort === 'importance' ? 'c.importance_score DESC, c.detected_at DESC' : 'c.detected_at DESC, c.importance_score DESC'}, c.id LIMIT ${limit} OFFSET ${offset}`, params);
     return { items: rows.map(toDto), total, counts };
   }
 
