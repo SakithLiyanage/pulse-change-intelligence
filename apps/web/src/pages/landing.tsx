@@ -126,6 +126,7 @@ export default function Landing({ signedIn }: { signedIn: boolean }) {
           <div>{cta}</div>
         </section>
       </main>
+      <footer><a className="link" href="/privacy">Privacy policy</a></footer>
     </div>
   );
 }

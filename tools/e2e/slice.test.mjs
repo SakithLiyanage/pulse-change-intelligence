@@ -4,7 +4,7 @@
  */
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -333,4 +333,28 @@ test('from picking an element to a browser notification', { timeout: 180_000 }, 
     await page.waitForURL(`**/monitors/${monitor.id}`);
     assert.deepEqual(problems, []);
   });
+});
+
+test('the store build reads a page only after its toolbar button is clicked', { timeout: 60_000 }, async () => {
+  execFileSync(process.execPath, ['build.mjs', '--store'], { cwd: join(ROOT, 'apps/extension'), env: { ...process.env, PULSE_SERVER_URL: 'https://pulse.example.com', STORE_BUILD_DIR: join(tmp, 'ext') } });
+  const ext = join(tmp, 'ext/store');
+  const store = await chromium.launchPersistentContext(join(tmp, 'store-profile'), { channel: 'chromium', headless: true, args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--enable-unsafe-extension-debugging'] });
+  try {
+    const worker = store.serviceWorkers()[0] ?? (await store.waitForEvent('serviceworker'));
+    assert.deepEqual((await worker.evaluate(() => chrome.permissions.getAll())).origins, ['https://pulse.example.com/*']);
+    const p = await store.newPage();
+    await p.goto(`${site.url}/admissions`);
+    await p.bringToFront();
+    const pick = () => worker.evaluate(async () => {
+      const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      return chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['picker.js'] }).then(() => true, () => false);
+    });
+    assert.equal(await pick(), false);
+    const cdp = await store.browser().newBrowserCDPSession();
+    const { targetInfos } = await cdp.send('Target.getTargets', { filter: [{ type: 'tab' }] });
+    await cdp.send('Extensions.triggerAction', { id: new URL(worker.url()).host, targetId: targetInfos.find((t) => t.url.includes('/admissions')).targetId });
+    await until('access to the page', pick, 10_000);
+  } finally {
+    await store.close();
+  }
 });

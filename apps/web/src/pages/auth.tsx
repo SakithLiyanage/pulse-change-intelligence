@@ -68,6 +68,7 @@ export function AuthPage({ mode, caps, onUser }: { mode: 'login' | 'register'; c
         <Field label="Email"><input type="email" {...bind('email')} autoComplete="email" autoFocus={!register} /></Field>
         <Field label="Password" hint={register ? 'At least 10 characters.' : undefined}><input type="password" {...bind('password')} minLength={register ? 10 : 1} autoComplete={register ? 'new-password' : 'current-password'} /></Field>
         <Button variant="primary" type="submit" className="lg" disabled={busy}>{register ? 'Create account' : 'Sign in'}</Button>
+        {register && <p className="muted small">The <a className="link" href="/privacy">privacy policy</a> explains what PULSE stores.</p>}
       </form>
       <div className="row between muted">
         <span>{register ? 'Already have an account?' : 'New to PULSE?'} <Link className="link" to={register ? '/login' : '/register'}>{register ? 'Sign in' : 'Create an account'}</Link></span>

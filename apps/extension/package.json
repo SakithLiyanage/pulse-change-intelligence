@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.json --noEmit && node build.mjs",
+    "package": "npm run build -w @pulse/change-engine --prefix ../.. && npm run build -w @pulse/shared --prefix ../.. && tsc -p tsconfig.json --noEmit && node build.mjs --store",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
   },

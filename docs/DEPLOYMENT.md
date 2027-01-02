@@ -2,12 +2,23 @@
 
 ```bash
 export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
-export WEB_ORIGIN=https://pulse.example.com
-docker compose up -d --build
+export DOMAIN=pulse.example.com
+export WEB_ORIGIN="https://$DOMAIN"
+export OPERATOR_NAME="Your name or company"
+export CONTACT_EMAIL=you@example.com
+docker compose --profile https up -d --build
 ```
 
-The API serves the dashboard on `127.0.0.1:4000`. Put a TLS reverse proxy in front of it: session cookies are `Secure` in
-production, so sign-in does not work over plain HTTP. The database and worker publish no ports.
+Point the domain at the server first, and open ports 80 and 443. Caddy then gets and renews the certificate. Keep the
+exported values, in a password manager for example: later `docker compose` commands need the same ones.
+
+If you already run a reverse proxy, leave out `--profile https` and point it at `127.0.0.1:4000`. HTTPS is required either
+way: session cookies are `Secure` in production, so sign-in does not work over plain HTTP. The database and worker publish
+no ports.
+
+- **Privacy:** `/privacy` serves a policy that describes what PULSE stores, with your name and address from `OPERATOR_NAME` and
+  `CONTACT_EMAIL`. Read it before other people use your server.
+- **Chrome extension:** see [Publishing the extension](CHROME_WEB_STORE.md).
 
 - **Migrations** run at startup, guarded by a lock.
 - **Health:** `GET /api/v1/health`. Logs are JSON lines on stdout.
@@ -22,5 +33,5 @@ production, so sign-in does not work over plain HTTP. The database and worker pu
   namespaces that Docker's default seccomp profile blocks. Set `BROWSER_RENDERING=true` and give the worker a seccomp
   profile that allows them. `BROWSER_SANDBOX=false` also works, but then only the container isolates a hostile page.
 
-These files were written on a machine without Docker, so the image and compose file have not been run
-yet. The same setup without Docker (production mode, PostgreSQL 16, separate API and worker) has. CI builds the image.
+These files were written on a machine without Docker. CI builds the image, starts this setup with HTTPS, signs up and checks a
+page. A certificate for a real domain has not been tried.

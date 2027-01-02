@@ -2,6 +2,10 @@
 import type { ChangeDto, MonitorDto } from '@pulse/shared';
 import { call, FREQUENCY_OPTIONS, getConnection, h, select, setConnection, type Connection } from './client';
 
+/** Set by build.mjs. A store build can be tied to one server; otherwise the user enters the address. */
+declare const __FIXED_SERVER__: string;
+declare const __DEFAULT_SERVER__: string;
+
 const app = document.getElementById('app')!;
 const STATUS: Record<string, string> = { active: 'Active', paused: 'Paused', checking: 'Checking', changed: 'Changed', error: 'Error', auth_required: 'Sign-in required', disabled: 'Disabled' };
 
@@ -17,18 +21,27 @@ async function start(mode: 'element' | 'full_page', fail: (m: string) => void) {
 }
 
 function connectView(message?: string) {
-  const url = h('input', { value: 'http://localhost:4000', required: true, type: 'url' });
+  const url = h('input', { value: __FIXED_SERVER__ || __DEFAULT_SERVER__, required: true, type: 'url', placeholder: 'https://pulse.example.com' });
+  const visit = (path: string) => () => {
+    if (url.reportValidity()) openTab(new URL(path, url.value).href)();
+  };
   const key = h('input', { type: 'password', required: true, placeholder: 'pulse_…', autocomplete: 'off' });
   const submit = h('button', { type: 'submit', className: 'primary' }, 'Connect');
   const form = h(
     'form',
     {},
     brand(),
-    h('p', { className: 'muted' }, 'Create a connection key in your PULSE dashboard under Developers, then paste it here.'),
+    h('p', { className: 'muted' }, 'Connect to your PULSE account with a key from your dashboard, under Developers.'),
     message ? errorBox(message) : null,
-    h('label', {}, 'Server address', url),
+    __FIXED_SERVER__ ? null : h('label', {}, 'Server address', url),
     h('label', {}, 'Connection key', key),
-    h('div', { className: 'row' }, submit),
+    h('div', { className: 'row' }, submit, h('button', { type: 'button', onclick: visit('/app/developers') }, 'Get a key')),
+    h(
+      'p',
+      { className: 'muted' },
+      'When you create a monitor, PULSE sends the page’s address and the part you picked to this server, which then reads the page for you. ',
+      h('button', { type: 'button', className: 'link', onclick: visit('/privacy') }, 'Privacy policy'),
+    ),
   );
   form.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -39,7 +52,8 @@ function connectView(message?: string) {
         const u = new URL(url.value);
         const local = ['localhost', '127.0.0.1'].includes(u.hostname);
         if (!local && u.protocol !== 'https:') throw new Error('Use an https address for a remote server.');
-        if (!local && !(await chrome.permissions.request({ origins: [`${u.origin}/*`] }))) throw new Error('PULSE needs permission to contact that server.');
+        // Answers at once when it is already granted. Without a port, the pattern covers every port.
+        if (!(await chrome.permissions.request({ origins: [`${u.protocol}//${u.hostname}/*`] }))) throw new Error('PULSE needs permission to contact that server.');
         const base = { apiUrl: u.origin, apiKey: key.value.trim() };
         const me = await call<{ email: string; dashboardUrl: string }>(base, '/extension/whoami');
         await setConnection({ ...base, email: me.email, dashboardUrl: new URL(me.dashboardUrl).origin });

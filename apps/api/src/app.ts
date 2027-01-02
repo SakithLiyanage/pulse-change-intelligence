@@ -15,6 +15,7 @@ import { AuthGuard } from './auth/auth.guard.js';
 import { AuthController } from './http/auth.controller.js';
 import { MonitorsController } from './http/monitors.controller.js';
 import { ChangesController } from './http/changes.controller.js';
+import { privacyPage } from './http/privacy.js';
 import { ExtensionController, NotificationsController } from './http/notifications.controller.js';
 import { WorkspaceController } from './http/workspace.controller.js';
 import { MonitorsService } from './monitors/monitors.service.js';
@@ -88,6 +89,7 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
   );
   app.use('/api', express.json({ limit: '256kb' }));
   app.setGlobalPrefix('api/v1');
+  app.use('/privacy', (_req: express.Request, res: express.Response) => res.type('html').send(privacyPage(full.config)));
 
   if (full.config.WEB_DIST_DIR) {
     const dist = resolve(full.config.WEB_DIST_DIR);

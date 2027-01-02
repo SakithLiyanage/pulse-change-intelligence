@@ -1,5 +1,6 @@
 # Usage: POSTGRES_PASSWORD=… WEB_ORIGIN=https://pulse.example.com docker compose up -d --build
-# Put a TLS reverse proxy in front of port 4000. The database and worker publish no ports.
+# HTTPS is required. Either add "DOMAIN=pulse.example.com" and "--profile https", which gets a certificate for that domain,
+# or put your own reverse proxy in front of port 4000. The database and worker publish no ports.
 x-pulse: &pulse
   build: .
   image: pulse:local
@@ -12,6 +13,8 @@ x-pulse: &pulse
     TRUST_PROXY: ${TRUST_PROXY:-loopback,uniquelocal}
     EMAIL_TRANSPORT: ${EMAIL_TRANSPORT:-none}
     SMTP_URL: ${SMTP_URL:-}
+    OPERATOR_NAME: ${OPERATOR_NAME:-}
+    CONTACT_EMAIL: ${CONTACT_EMAIL:-}
     AI_BASE_URL: ${AI_BASE_URL:-}
     AI_MODEL: ${AI_MODEL:-}
     AI_API_KEY: ${AI_API_KEY:-}
@@ -39,4 +42,13 @@ services:
     environment: { <<: *env, PULSE_ROLE: worker }
     depends_on: { api: { condition: service_healthy } }
 
-volumes: { pg: {}, blobs: {} }
+  https:
+    profiles: [https]
+    image: caddy:2-alpine
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${DOMAIN:-localhost} --to api:4000
+    ports: ["80:80", "443:443"]
+    volumes: [caddy:/data]
+    depends_on: { api: { condition: service_healthy } }
+
+volumes: { pg: {}, blobs: {}, caddy: {} }

@@ -13,6 +13,10 @@ if (config.ALLOW_PRIVATE_NETWORK_TARGETS) {
   log.warn('ALLOW_PRIVATE_NETWORK_TARGETS is enabled: localhost and private networks can be monitored. Never enable this in production.');
 }
 
+if (config.NODE_ENV === 'production' && config.PULSE_ROLE !== 'worker' && !(config.OPERATOR_NAME && config.CONTACT_EMAIL)) {
+  log.warn('OPERATOR_NAME and CONTACT_EMAIL are not set: the privacy policy at /privacy does not say who runs this server.');
+}
+
 const db = await bootstrapDb(config);
 const app = await createApp({ config, db });
 

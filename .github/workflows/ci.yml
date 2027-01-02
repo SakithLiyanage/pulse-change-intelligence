@@ -32,4 +32,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -t pulse:ci .
+      - run: docker build -t pulse:local .
+      - name: Start everything with HTTPS, sign up and check a page
+        env: { POSTGRES_PASSWORD: ci-only, WEB_ORIGIN: "https://localhost", DOMAIN: localhost, OPERATOR_NAME: CI }
+        run: |
+          docker compose --profile https up -d --wait --wait-timeout 180
+          api() { curl -fsSk --retry 10 --retry-all-errors -b jar -c jar -H 'Origin: https://localhost' -H 'Content-Type: application/json' "$@"; }
+          api https://localhost/api/v1/health
+          api https://localhost/privacy | grep -q 'run by CI'
+          api https://localhost/ | grep -q 'id="root"'
+          api https://localhost/api/v1/auth/register -d '{"email":"ci@example.test","password":"correct-horse-battery","displayName":"CI"}'
+          api https://localhost/api/v1/monitors -d '{"name":"Example","url":"https://example.com/"}'
+          for _ in $(seq 40); do
+            if api https://localhost/api/v1/monitors | grep -q '"currentValue":"'; then exit 0; fi
+            sleep 3
+          done
+          echo 'The worker did not read the page.'; exit 1
+      - if: failure()
+        run: docker compose --profile https logs --tail 100
+        env: { POSTGRES_PASSWORD: ci-only, WEB_ORIGIN: "https://localhost" }

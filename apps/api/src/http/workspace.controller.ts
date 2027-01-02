@@ -332,13 +332,14 @@ export class WorkspaceController {
   @Post('settings/delete-account')
   @HttpCode(200)
   @SessionOnly()
-  async deleteAccount(@Auth() auth: AuthContext, @Body(new ZodPipe(loginSchema.pick({ password: true }))) body: { password: string }, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+  async deleteAccount(@Auth() auth: AuthContext, @Body(new ZodPipe(loginSchema.pick({ password: true }))) body: { password: string }, @Res({ passthrough: true }) res: Response) {
     const rows = await this.db.query<{ password_hash: string }>(`SELECT password_hash FROM users WHERE id = $1`, [auth.userId]);
     if (!rows[0] || !(await verifyPassword(body.password, rows[0].password_hash))) throw new AppError(403, 'INVALID_CREDENTIALS', 'Password is incorrect.');
     const monitors = await this.db.query<{ id: string }>(`SELECT id FROM monitors WHERE user_id = $1`, [auth.userId]);
     await this.db.tx(async (q) => {
       await q.query(`UPDATE jobs SET status = 'cancelled', finished_at = now() WHERE status = 'queued' AND queue = 'check' AND payload->>'monitorId' = ANY($1::text[])`, [monitors.map((m) => m.id)]);
-      await audit(q, { userId: null, action: 'account.delete', targetType: 'user', targetId: auth.userId, ip: clientIp(req) });
+      await q.query(`UPDATE audit_logs SET ip = NULL, user_agent = NULL, metadata = '{}' WHERE user_id = $1`, [auth.userId]);
+      await audit(q, { userId: null, action: 'account.delete', targetType: 'user', targetId: auth.userId });
       await q.query(`DELETE FROM users WHERE id = $1`, [auth.userId]); // cascades to all owned rows
     });
     for (const m of monitors) await this.blobs.deletePrefix(`monitors/${m.id}`);

@@ -21,6 +21,9 @@ const schema = z.object({
   WEB_DIST_DIR: z.string().optional(),
   /** Express "trust proxy": addresses/subnets of your reverse proxy, so rate limits see the real client IP. */
   TRUST_PROXY: z.string().default('loopback'),
+  /** Shown in the privacy policy at /privacy: who runs this server, and where to write to them. */
+  OPERATOR_NAME: z.string().max(200).optional(),
+  CONTACT_EMAIL: z.string().email().optional(),
   SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(30),
 
   SCHEDULER_INTERVAL_MS: z.coerce.number().int().min(250).default(5000),

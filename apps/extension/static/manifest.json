@@ -1,6 +1,7 @@
 {
   "manifest_version": 3,
-  "name": "PULSE",
+  "name": "PULSE: page change alerts",
+  "short_name": "PULSE",
   "version": "0.1.0",
   "description": "Pick anything on a web page and hear about it when it meaningfully changes.",
   "minimum_chrome_version": "120",

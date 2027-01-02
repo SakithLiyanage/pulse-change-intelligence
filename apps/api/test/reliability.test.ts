@@ -410,3 +410,45 @@ it('exports rules, collections, webhooks and summaries, without secrets', async 
   expect(res.body.summaries).toEqual([]);
   expect(res.text).not.toMatch(/very-secret|whsec_/);
 });
+
+describe('what the privacy policy promises', () => {
+  it('is readable without an account or JavaScript, and names the operator', async () => {
+    const res = await request(h.app.getHttpServer()).get('/privacy');
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toContain('text/html');
+    expect(res.text).not.toMatch(/undefined|An AI service/);
+    const { privacyPage } = await import('../src/http/privacy.js');
+    const html = privacyPage(loadConfig({ OPERATOR_NAME: 'A & B <x>', CONTACT_EMAIL: 'me@example.test', AI_BASE_URL: 'https://ai.example.test/v1', AI_MODEL: 'm' }));
+    expect(html).toContain('A &#38; B &#60;x&#62;');
+    expect(html).toContain('mailto:me@example.test');
+    expect(html).toContain('ai.example.test');
+  });
+
+  it('erases deleted monitors after 30 days, and old security records', async () => {
+    const u = await signUp(h);
+    const [kept, recent, old] = [await create(u), await create(u), await create(u)];
+    await runCycle(h);
+    const files = async (id: string) => (await h.db.query<{ storage_key: string }>(`SELECT storage_key FROM monitor_snapshots WHERE monitor_id = $1`, [id])).map((r) => r.storage_key);
+    const [oldFile] = await files(old);
+    expect(await h.blobs.get(oldFile!)).not.toBeNull();
+    for (const id of [recent, old]) await u.call('delete', `/monitors/${id}`);
+    await h.db.query(`UPDATE monitors SET deleted_at = now() - interval '31 days' WHERE id = $1`, [old]);
+    await h.db.query(`UPDATE audit_logs SET created_at = now() - interval '366 days' WHERE user_id = $1 AND action = 'auth.register'`, [u.userId]);
+    await h.pipeline.housekeeping.run();
+    expect((await h.db.query<{ id: string }>(`SELECT id FROM monitors WHERE user_id = $1`, [u.userId])).map((r) => r.id).sort()).toEqual([kept, recent].sort());
+    expect(await h.blobs.get(oldFile!)).toBeNull();
+    expect(await h.blobs.get((await files(kept))[0]!)).not.toBeNull();
+    const log = await h.db.query<{ action: string }>(`SELECT action FROM audit_logs WHERE user_id = $1`, [u.userId]);
+    expect(log.map((r) => r.action)).not.toContain('auth.register');
+    expect(log.map((r) => r.action)).toContain('monitor.delete');
+  });
+
+  it('keeps no IP address of a deleted account', async () => {
+    const u = await signUp(h);
+    await create(u);
+    const ids = (await h.db.query<{ id: string }>(`SELECT id FROM audit_logs WHERE user_id = $1 AND ip IS NOT NULL`, [u.userId])).map((r) => r.id);
+    expect(ids.length).toBeGreaterThan(0);
+    expect((await u.call('post', '/settings/delete-account').send({ password: 'correct-horse-battery' })).status).toBe(200);
+    expect(await h.db.query(`SELECT 1 FROM audit_logs WHERE (id = ANY($1::uuid[]) OR target_id = $2) AND (ip IS NOT NULL OR user_agent IS NOT NULL)`, [ids, u.userId])).toEqual([]);
+  });
+});

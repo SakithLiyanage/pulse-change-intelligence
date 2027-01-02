@@ -307,14 +307,15 @@ docker compose up -d --build
 This starts PostgreSQL, the API with the dashboard, and a worker. Put an HTTPS reverse proxy in front of port 4000, because
 sign-in needs HTTPS in production. The [deployment guide](docs/DEPLOYMENT.md) covers email, backups and JavaScript pages.
 
-> [!WARNING]
-> CI builds the Docker image, but the full Compose setup has not been run yet. Try it somewhere safe first.
+> [!NOTE]
+> CI starts this setup on every change. It has not run on a public domain yet.
 
 ## Security and privacy
 
 - **Monitored pages can't reach your network.** Private addresses are blocked in production, on every redirect.
 - **The extension stays out of your accounts.** It never reads form values or sends cookies.
 - **Secrets are protected.** Passwords, sessions and API keys are stored as hashes, and API keys have limited scopes.
+- **The privacy policy matches the code.** Every server serves it at `/privacy`.
 - **AI can't invent facts.** Before and after values always come from the page itself.
 
 More detail is in the [architecture guide](docs/ARCHITECTURE.md#security).
@@ -324,8 +325,7 @@ More detail is in the [architecture guide](docs/ARCHITECTURE.md#security).
 The features above work and are tested. These limits are worth knowing:
 
 - **Not built:** monitoring pages behind a sign-in, billing, admin roles and S3 storage.
-- **Tested only with stand-ins:** AI providers, SMTP servers, Slack and Discord.
-- **Not tried yet:** a standalone PostgreSQL server.
+- **Tested only with stand-ins:** AI providers, hosted email, Slack and Discord.
 - **Language:** noise and meaning rules are written for English pages.
 - **Dates:** a date such as 03/04/2027 is read as month/day.
 
@@ -335,6 +335,7 @@ The [roadmap](docs/ROADMAP.md) has the full list.
 
 - [Architecture](docs/ARCHITECTURE.md)
 - [Deployment](docs/DEPLOYMENT.md)
+- [Publishing the extension](docs/CHROME_WEB_STORE.md)
 - [Status and roadmap](docs/ROADMAP.md)
 - [Change engine](packages/change-engine/README.md)
 - Decisions: [embedded PostgreSQL](docs/adr/0001-embedded-postgres.md), [PostgreSQL job queue](docs/adr/0002-postgres-job-queue.md)
